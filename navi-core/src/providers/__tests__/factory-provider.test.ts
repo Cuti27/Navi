@@ -47,6 +47,8 @@ describe("createProviderFromEnv", () => {
     vi.stubEnv("AI_PROVIDER", "opencode")
     vi.stubEnv("AI_PROVIDER_API_URL", "https://opencode.example.com")
     vi.stubEnv("OPENCODE_SESSION_ID", "env-session")
+    vi.stubEnv("OPENCODE_USER_AGENT", "navi-core/test")
+    vi.stubEnv("OPENCODE_CLIENT", "navi-core")
     const provider = createProviderFromEnv()
     expect(provider.name).toBe("opencode")
   })

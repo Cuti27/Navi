@@ -38,6 +38,7 @@ function createMockProvider(): AIProvider {
     return {
         name: "openai" as never,
         getModel: vi.fn().mockReturnValue({} as never),
+        getConversationHeaders: vi.fn((id: string) => ({ "x-test-session": id })),
     }
 }
 
@@ -82,6 +83,9 @@ describe("LlmTitleGenerator", () => {
 
         const { generateText } = await import("ai")
         expect(generateText).toHaveBeenCalledTimes(1)
+        expect(generateText).toHaveBeenCalledWith(
+            expect.objectContaining({ headers: { "x-test-session": "s1" } }),
+        )
         expect(sessionRepo.update).toHaveBeenCalledWith("s1", { title: "Título generado" })
     })
 

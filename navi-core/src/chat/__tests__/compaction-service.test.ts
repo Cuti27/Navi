@@ -44,6 +44,7 @@ function createMockProvider(): AIProvider {
   return {
     name: "openai" as never,
     getModel: vi.fn().mockReturnValue({} as never),
+    getConversationHeaders: vi.fn((id: string) => ({ "x-test-session": id })),
   }
 }
 
@@ -125,7 +126,11 @@ describe("CompactionService", () => {
     await service.checkAndCompact("s1")
 
     const { generateText } = await import("ai")
-    expect(generateText).toHaveBeenCalled()
+    expect(generateText).toHaveBeenCalledWith(
+      expect.objectContaining({
+        headers: { "x-test-session": "s1" },
+      }),
+    )
     expect(sessionRepo.update).toHaveBeenCalledWith("s1", expect.objectContaining({
       contextSummary: "Resumen compactado de la conversación.",
       lastCompactedMessageId: expect.any(String),

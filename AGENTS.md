@@ -65,6 +65,7 @@ Copy `navi-core/.env.example` to `navi-core/.env`. `src/index.ts` loads `dotenv/
 - `AI_MODEL` — **required**, throws on startup if missing.
 - `MASTER_TOKEN` — protects all `/api/v1/*` routes via `Bearer` auth. No default; unset means every request 401s.
 - `AI_PROVIDER`, `AI_PROVIDER_API_URL`, `AI_PROVIDER_API_KEY` — read by `factory-provider.ts` (supports `openai` and `opencode`).
+- With `AI_PROVIDER=opencode`, requests identify the client via `OPENCODE_USER_AGENT` (default `navi-core/0.1.0`), `OPENCODE_CLIENT` (default `navi-core`, sent as `x-opencode-client`) and a stable `OPENCODE_SESSION_ID` (`x-opencode-session`, fallback). `AIProvider.getConversationHeaders(sessionId)` overrides `x-opencode-session`/`x-opencode-session-id` per conversation; `chat-service`, `title-generator` and `compaction-service` pass it to `streamText`/`generateText` via `headers`. OpenCode Go requires the non-generic `User-Agent` and the session header.
 - Defaults: `DATABASE_URL`=`./data/navi.db`, `MEMORY_DIR`=`./data/memory`, `COMPACTION_THRESHOLD`=`30`, `AI_SYSTEM_PROMPT`=``.
 - `TITLE_MODEL`, `TITLE_MAX_WORDS` — optional: model for auto-generated session titles (falls back to `AI_MODEL`) and max words (default `6`).
 - `FILES_DIR` (default `./data/files`) — directory for generated image files; `STT_MODEL`/`STT_LANGUAGE`/`STT_CACHE_DIR`/`MAX_AUDIO_SECONDS` configure the local Whisper voice transcription (transformers.js).

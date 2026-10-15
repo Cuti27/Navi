@@ -98,6 +98,7 @@ export class CompactionService {
         )
 
         const summary = await this.summarize(
+            sessionId,
             session.contextSummary,
             messagesToCompact
         )
@@ -114,6 +115,7 @@ export class CompactionService {
     }
 
     private async summarize(
+        sessionId: string,
         previousSummary: string | null,
         messages: Message[]
     ): Promise<string> {
@@ -143,6 +145,7 @@ export class CompactionService {
 
         const { text } = await generateText({
             model: this.options.provider.getModel(this.options.modelId),
+            headers: this.options.provider.getConversationHeaders?.(sessionId),
             system:
                 "Eres un asistente de resumen. Generas resúmenes densos en español para que otro modelo de lenguaje los use como contexto.",
             prompt,

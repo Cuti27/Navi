@@ -19,4 +19,12 @@ export interface AIProvider {
      * @param modelId The provider-specific model identifier (e.g. "gpt-4o").
      */
     getModel(modelId: string): LanguageModel
+
+    /**
+     * Returns provider-specific HTTP headers that scope a request to a given
+     * conversation, used for routing and prompt caching. Providers that do not
+     * need per-conversation headers omit this method.
+     * @param sessionId The conversation/session identifier.
+     */
+    getConversationHeaders?(sessionId: string): Record<string, string>
 }

@@ -39,7 +39,9 @@ export function createProviderFactory(name: ProviderName, apiKey: string): AIPro
             return new OpencodeProvider(
                 apiKey,
                 process.env.AI_PROVIDER_API_URL,
-                process.env.OPENCODE_SESSION_ID
+                process.env.OPENCODE_SESSION_ID,
+                process.env.OPENCODE_USER_AGENT,
+                process.env.OPENCODE_CLIENT
             )
         default:
             throw new Error(`Unsupported provider: ${name}`)

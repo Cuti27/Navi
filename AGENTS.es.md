@@ -65,6 +65,7 @@ Copia `navi-core/.env.example` a `navi-core/.env`. `src/index.ts` carga `dotenv/
 - `AI_MODEL` — **requerido**, lanza error al arrancar si falta.
 - `MASTER_TOKEN` — protege todas las rutas `/api/v1/*` vía auth `Bearer`. Sin valor por defecto; si no está configurado, todas las peticiones devuelven 401.
 - `AI_PROVIDER`, `AI_PROVIDER_API_URL`, `AI_PROVIDER_API_KEY` — leídos por `factory-provider.ts` (soporta `openai` y `opencode`).
+- Con `AI_PROVIDER=opencode`, las peticiones identifican el cliente vía `OPENCODE_USER_AGENT` (por defecto `navi-core/0.1.0`), `OPENCODE_CLIENT` (por defecto `navi-core`, enviado como `x-opencode-client`) y un `OPENCODE_SESSION_ID` estable (`x-opencode-session`, fallback). `AIProvider.getConversationHeaders(sessionId)` sobrescribe `x-opencode-session`/`x-opencode-session-id` por conversación; `chat-service`, `title-generator` y `compaction-service` lo pasan a `streamText`/`generateText` mediante `headers`. OpenCode Go exige el `User-Agent` no genérico y el header de sesión.
 - Por defecto: `DATABASE_URL`=`./data/navi.db`, `MEMORY_DIR`=`./data/memory`, `COMPACTION_THRESHOLD`=`30`, `AI_SYSTEM_PROMPT`=``.
 - `EXA_API_KEY` habilita el servidor MCP `exa` por defecto para búsqueda web.
 - `DATABASE_URL` NO está en `.env.example` pero se usa en `drizzle.config.ts` y `src/index.ts`.

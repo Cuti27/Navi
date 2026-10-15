@@ -71,7 +71,9 @@ cp .env.example .env
 | `AI_PROVIDER` | No | Proveedor de IA: `openai` u `opencode`. | `openai` |
 | `AI_PROVIDER_API_URL` | No | URL base del proveedor. | — |
 | `AI_PROVIDER_API_KEY` | No | API key del proveedor. | — |
-| `OPENCODE_SESSION_ID` | No | ID de sesión estable enviado en el header `x-opencode-session` al usar `opencode` (OpenCode Go lo exige en cada petición). UUID aleatorio por arranque si no se define. | UUID aleatorio |
+| `OPENCODE_SESSION_ID` | No | ID de sesión de reserva enviado en el header `x-opencode-session` al usar `opencode`. Las peticiones ligadas a una conversación lo sobrescriben con el id de la conversación para mantener la afinidad de routing/caching por sesión. UUID aleatorio por arranque si no se define. | UUID aleatorio |
+| `OPENCODE_USER_AGENT` | No | `User-Agent` usado para identificar a Navi ante OpenCode Go (no debe ser un nombre genérico de SDK). | `navi-core/0.1.0` |
+| `OPENCODE_CLIENT` | No | Nombre del cliente enviado en el header `x-opencode-client` al usar `opencode`. | `navi-core` |
 | `DATABASE_URL` | No | Ruta del archivo SQLite. | `./data/navi.db` |
 | `MEMORY_DIR` | No | Directorio de memoria persistente. | `./data/memory` |
 | `COMPACTION_THRESHOLD` | No | Umbral de compactación de mensajes. | `30` |

@@ -492,6 +492,7 @@ export class ChatService {
 
         const result = streamText({
             model: provider.getModel(modelId),
+            headers: provider.getConversationHeaders?.(sessionId),
             system,
             messages: context.messages,
             tools,

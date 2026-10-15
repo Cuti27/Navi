@@ -42,13 +42,17 @@ describe("e2e orchestration", () => {
   let memoryRepo: MemoryRepository
   let sessionId: string
   let app: ReturnType<typeof createV1Routes>
+  let getConversationHeaders: (sessionId: string) => Record<string, string>
 
   beforeEach(() => {
     vi.clearAllMocks()
 
+    getConversationHeaders = vi.fn((id: string) => ({ "x-test-session": id }))
+
     const provider: AIProvider = {
       name: "openai" as never,
       getModel: vi.fn().mockReturnValue({} as never),
+      getConversationHeaders,
     }
 
     const toolExecutor = createMockToolExecutor({
@@ -192,6 +196,12 @@ describe("e2e orchestration", () => {
     expect(allData).toContain(approvalId)
     expect(allData).toContain('event: done')
     expect(allData).toContain('"reason":"awaiting-approval"')
+
+    // The provider receives per-conversation headers to scope routing/caching.
+    expect(getConversationHeaders).toHaveBeenCalledWith(sessionId)
+    expect(mockStreamText).toHaveBeenCalledWith(
+      expect.objectContaining({ headers: { "x-test-session": sessionId } }),
+    )
 
     // Verify approval persisted
     expect(approvalRepo.create).toHaveBeenCalledWith(
