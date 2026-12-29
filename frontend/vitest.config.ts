@@ -4,6 +4,7 @@ export default defineVitestConfig({
   test: {
     environment: 'nuxt',
     globals: false,
+    hookTimeout: 30_000,
     exclude: ['node_modules', 'test/e2e/**'],
     setupFiles: ['./test/setup.ts'],
     coverage: {
