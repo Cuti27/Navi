@@ -1,9 +1,9 @@
-import { randomUUID } from "node:crypto"
-import { PROVIDER_OPENCODE, type ProviderName } from "../config/provider.js"
-import { OpenAIProvider } from "./openai-provider.js"
+import { randomUUID } from 'node:crypto';
+import { PROVIDER_OPENCODE, type ProviderName } from '../config/provider.js';
+import { OpenAIProvider } from './openai-provider.js';
 
-export const DEFAULT_OPENCODE_USER_AGENT = "navi-core/0.1.0"
-export const DEFAULT_OPENCODE_CLIENT = "navi-core"
+export const DEFAULT_OPENCODE_USER_AGENT = 'navi-core/0.1.0';
+export const DEFAULT_OPENCODE_CLIENT = 'navi-core';
 
 /**
  * OpenCode Go requires clients to identify themselves on every request:
@@ -19,30 +19,30 @@ export const DEFAULT_OPENCODE_CLIENT = "navi-core"
  * conversation gets its own stable routing/caching affinity.
  */
 export class OpencodeProvider extends OpenAIProvider {
-    readonly name: ProviderName = PROVIDER_OPENCODE
+  readonly name: ProviderName = PROVIDER_OPENCODE;
 
-    constructor(
-        apiKey: string,
-        baseUrl?: string,
-        sessionId: string = randomUUID(),
-        userAgent: string = DEFAULT_OPENCODE_USER_AGENT,
-        client: string = DEFAULT_OPENCODE_CLIENT,
-    ) {
-        super(
-            apiKey,
-            baseUrl,
-            {
-                "x-opencode-session": sessionId,
-                "x-opencode-client": client,
-            },
-            userAgent,
-        )
-    }
+  constructor(
+    apiKey: string,
+    baseUrl?: string,
+    sessionId: string = randomUUID(),
+    userAgent: string = DEFAULT_OPENCODE_USER_AGENT,
+    client: string = DEFAULT_OPENCODE_CLIENT,
+  ) {
+    super(
+      apiKey,
+      baseUrl,
+      {
+        'x-opencode-session': sessionId,
+        'x-opencode-client': client,
+      },
+      userAgent,
+    );
+  }
 
-    getConversationHeaders(sessionId: string): Record<string, string> {
-        return {
-            "x-opencode-session": sessionId,
-            "x-opencode-session-id": sessionId,
-        }
-    }
+  getConversationHeaders(sessionId: string): Record<string, string> {
+    return {
+      'x-opencode-session': sessionId,
+      'x-opencode-session-id': sessionId,
+    };
+  }
 }

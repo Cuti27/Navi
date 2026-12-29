@@ -118,7 +118,7 @@ The visual style leans into **Minimalism** with a **Structural** twist. It prior
 
 ## Colors
 
-The palette is designed to reduce eye strain during long technical sessions. 
+The palette is designed to reduce eye strain during long technical sessions.
 
 - **Primary Background (#F6F5F1):** A warm bone/crema base that provides a soft, non-reflective surface.
 - **Surfaces (#FFFFFF):** Pure white is reserved strictly for interactive cards and elevated surfaces to create a crisp "blueprint" contrast.
@@ -136,9 +136,9 @@ Headings should use tight letter-spacing to maintain a professional, architectur
 
 ## Layout & Spacing
 
-The layout philosophy follows a **Fluid Grid** with strict adherence to a 4px baseline rhythm. 
+The layout philosophy follows a **Fluid Grid** with strict adherence to a 4px baseline rhythm.
 
-- **Structure:** A 12-column grid for desktop and a 4-column grid for mobile. 
+- **Structure:** A 12-column grid for desktop and a 4-column grid for mobile.
 - **Density:** Information density should be moderate. Use generous margins (#xl) to separate major sections like "Agent Interaction" and "Server Health," but use tight padding (#sm) within technical data tables.
 - **Hierarchy:** Content flows vertically on mobile, but utilizes a "Command Center" layout on desktop (`md:` breakpoint and up). The left column displays the Navi agent avatar at a prominent size (`md:w-1/2 md:max-w-[520px]`), while the right column contains the primary content: the session list on the home screen or the conversation and composer on the chat screen.
 
@@ -146,13 +146,13 @@ The layout philosophy follows a **Fluid Grid** with strict adherence to a 4px ba
 
 To maintain the "Blueprint" aesthetic, depth is conveyed through **Tonal Layering** and **Low-Contrast Outlines** rather than heavy shadows.
 
-- **Borders:** All primary cards and input fields use a 1px solid border in Slate Blue at 15-20% opacity. 
+- **Borders:** All primary cards and input fields use a 1px solid border in Slate Blue at 15-20% opacity.
 - **Shadows:** Only one shadow tier is used: a very subtle, sharp "technical" shadow (0px 2px 4px rgba(0,0,0,0.05)) to lift the active interaction card or modal from the bone background.
 - **Layering:** The base layer is Bone (#F6F5F1). The second layer (Cards/Bubbles) is Pure White (#FFFFFF). The third layer (Active/Focus) uses a Terracotta accent border.
 
 ## Shapes
 
-The shape language is **Soft (0.25rem)**. This provides enough roundness to feel modern and user-friendly, while maintaining the structural integrity and precision of an engineering tool. 
+The shape language is **Soft (0.25rem)**. This provides enough roundness to feel modern and user-friendly, while maintaining the structural integrity and precision of an engineering tool.
 
 - **Standard Buttons & Inputs:** 0.25rem (4px) corner radius.
 - **Cards & Chat Bubbles:** 0.5rem (8px) corner radius.

@@ -1,43 +1,108 @@
 <script setup lang="ts">
-import { format } from 'date-fns'
-import { es } from 'date-fns/locale'
-import { Trash2 } from 'lucide-vue-next'
-import type { Session } from '~/lib/types'
+import { format } from 'date-fns';
+import { es } from 'date-fns/locale';
+import { Trash2 } from 'lucide-vue-next';
+import type { Session } from '~/lib/types';
 
 const props = defineProps<{
-  session: Session
-  active?: boolean
-}>()
+  session: Session;
+  active?: boolean;
+}>();
 
 const emit = defineEmits<{
-  select: [id: string]
-  delete: [id: string]
-}>()
+  select: [id: string];
+  delete: [id: string];
+}>();
+
+type LiveState = 'working' | 'approval' | 'error';
+
+const liveState = computed<LiveState | null>(() => {
+  const runState = props.session.runState;
+  if (runState === 'thinking' || runState === 'tool-calling') return 'working';
+  if (runState === 'awaiting-approval' || (props.session.pendingApprovalsCount ?? 0) > 0) {
+    return 'approval';
+  }
+  if (runState === 'error') return 'error';
+  return null;
+});
+
+const liveLabel = computed(() => {
+  switch (liveState.value) {
+    case 'working':
+      return 'TRABAJANDO';
+    case 'approval':
+      return 'APROBACIÓN';
+    case 'error':
+      return 'ERROR';
+    default:
+      return '';
+  }
+});
+
+const liveDotClass = computed(() => {
+  switch (liveState.value) {
+    case 'working':
+      return 'bg-primary animate-pulse';
+    case 'approval':
+      return 'bg-amber-600 animate-pulse';
+    case 'error':
+      return 'bg-destructive';
+    default:
+      return '';
+  }
+});
 
 const formattedDate = computed(() =>
-  format(new Date(props.session.updatedAt), 'd MMM yyyy, HH:mm', { locale: es })
-)
+  format(new Date(props.session.updatedAt), 'd MMM yyyy, HH:mm', { locale: es }),
+);
 </script>
 
 <template>
-  <button
+  <div
+    data-testid="session-item"
     :class="[
-      'w-full text-left p-3 rounded-lg border transition-colors flex items-center justify-between group',
-      active ? 'bg-accent border-ring' : 'bg-card border-border hover:bg-accent',
+      'w-full text-left rounded-[4px] border transition-colors duration-150 flex items-center justify-between group',
+      active ? 'bg-accent border-ring' : 'bg-card border-border hover:bg-accent/60',
     ]"
-    @click="emit('select', session.id)"
   >
-    <div class="min-w-0">
-      <p class="font-medium text-sm truncate">{{ session.title }}</p>
-      <p class="text-xs text-muted-foreground font-mono mt-1">{{ formattedDate }}</p>
-    </div>
     <button
       type="button"
+      data-testid="session-select-button"
+      class="min-w-0 flex-1 text-left p-3"
+      @click="emit('select', session.id)"
+    >
+      <p class="font-medium text-sm truncate">{{ session.title }}</p>
+      <div
+        v-if="liveState"
+        data-testid="session-live-status"
+        class="mt-1 flex items-center gap-1.5"
+      >
+        <span
+          data-testid="session-live-dot"
+          class="h-1.5 w-1.5 shrink-0 rounded-full"
+          :class="liveDotClass"
+        />
+        <span class="font-mono text-[10px] uppercase tracking-wider text-muted-foreground">
+          {{ liveLabel }}
+        </span>
+      </div>
+      <p
+        v-if="liveState === 'working' && session.statusMessage"
+        data-testid="session-status-message"
+        class="mt-1 truncate font-mono text-[11px] text-muted-foreground"
+      >
+        {{ session.statusMessage }}
+      </p>
+      <p class="text-xs text-muted-foreground font-mono tabular-nums mt-1">{{ formattedDate }}</p>
+    </button>
+    <button
+      type="button"
+      data-testid="session-delete-button"
       aria-label="Eliminar conversación"
-      class="ml-2 -mr-2 p-2.5 rounded-md hover:bg-accent active:bg-accent/80 transition-colors touch-manipulation shrink-0"
-      @click.stop="emit('delete', session.id)"
+      class="ml-1 mr-1 p-2.5 rounded-md hover:bg-accent active:bg-accent/80 transition-colors touch-manipulation shrink-0"
+      @click="emit('delete', session.id)"
     >
       <Trash2 class="h-4 w-4 text-muted-foreground" />
     </button>
-  </button>
+  </div>
 </template>

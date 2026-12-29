@@ -102,25 +102,25 @@ Fase 6: UI Reactiva y Multiplataforma: Implementación de las animaciones visual
 
 ### Tabla: sessions
 
-| Columna | Tipo | Descripción |
-|---|---|---|
-| id | UUID (PK) | Identificador único de la sesión de chat. |
-| title | TEXT | Título generado automáticamente. |
-| context_summary | TEXT | El resumen compactado de la conversación. |
-| created_at | TIMESTAMP | Fecha de creación. |
-| updated_at | TIMESTAMP | Última modificación. |
+| Columna         | Tipo      | Descripción                               |
+| --------------- | --------- | ----------------------------------------- |
+| id              | UUID (PK) | Identificador único de la sesión de chat. |
+| title           | TEXT      | Título generado automáticamente.          |
+| context_summary | TEXT      | El resumen compactado de la conversación. |
+| created_at      | TIMESTAMP | Fecha de creación.                        |
+| updated_at      | TIMESTAMP | Última modificación.                      |
 
 ### Tabla: messages
 
-| Columna | Tipo | Descripción |
-|---|---|---|
-| id | UUID (PK) | Identificador único del mensaje. |
-| session_id | UUID (FK) | Relación con la tabla sessions. |
-| role | VARCHAR | Rol del emisor: user, assistant, system o tool. |
-| content | TEXT | Contenido en texto del mensaje. |
-| image_url | TEXT | (Opcional) Ruta de la imagen adjunta. |
-| tool_calls | JSON | (Opcional) Registro de las herramientas MCP ejecutadas. |
-| created_at | TIMESTAMP | Fecha de envío. |
+| Columna    | Tipo      | Descripción                                             |
+| ---------- | --------- | ------------------------------------------------------- |
+| id         | UUID (PK) | Identificador único del mensaje.                        |
+| session_id | UUID (FK) | Relación con la tabla sessions.                         |
+| role       | VARCHAR   | Rol del emisor: user, assistant, system o tool.         |
+| content    | TEXT      | Contenido en texto del mensaje.                         |
+| image_url  | TEXT      | (Opcional) Ruta de la imagen adjunta.                   |
+| tool_calls | JSON      | (Opcional) Registro de las herramientas MCP ejecutadas. |
+| created_at | TIMESTAMP | Fecha de envío.                                         |
 
 7. Interfaces de Usuario (UI/UX)
 

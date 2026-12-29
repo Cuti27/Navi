@@ -1,4 +1,4 @@
-import tailwindcss from '@tailwindcss/vite'
+import tailwindcss from '@tailwindcss/vite';
 
 // https://nuxt.com/docs/api/configuration/nuxt-config
 export default defineNuxtConfig({
@@ -10,12 +10,7 @@ export default defineNuxtConfig({
   experimental: {
     appManifest: false,
   },
-  modules: [
-    '@pinia/nuxt',
-    '@nuxtjs/google-fonts',
-    'shadcn-nuxt',
-    '@vite-pwa/nuxt',
-  ],
+  modules: ['@pinia/nuxt', '@nuxtjs/google-fonts', 'shadcn-nuxt', '@vite-pwa/nuxt'],
   css: ['~/assets/css/tailwind.css'],
   vite: {
     plugins: [tailwindcss()],
@@ -122,9 +117,7 @@ export default defineNuxtConfig({
         { name: 'theme-color', content: '#99462a' },
         { name: 'viewport', content: 'width=device-width, initial-scale=1, viewport-fit=cover' },
       ],
-      link: [
-        { rel: 'apple-touch-icon', href: '/icon.png' },
-      ],
+      link: [{ rel: 'apple-touch-icon', href: '/icon.png' }],
     },
   },
-})
+});

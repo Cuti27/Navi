@@ -1,0 +1,51 @@
+{
+  "$schema": "./node_modules/oxlint/configuration_schema.json",
+  "plugins": ["typescript", "unicorn", "oxc", "import", "vue"],
+  "categories": {
+    "correctness": "error",
+    "suspicious": "warn",
+    "perf": "warn"
+  },
+  "env": {
+    "browser": true,
+    "node": true,
+    "es2024": true
+  },
+  "ignorePatterns": [
+    "dist/**",
+    "navi-core/dist/**",
+    "frontend/.nuxt/**",
+    "frontend/.output/**",
+    "**/node_modules/**",
+    "**/coverage/**",
+    "navi-core/data/**",
+    "navi-core/drizzle/**",
+    ".tmp/**",
+    ".playwright-mcp/**",
+    "frontend/components/ui/**",
+    "frontend/test-results/**",
+    "frontend/playwright-report/**"
+  ],
+  "rules": {
+    "typescript/no-floating-promises": "error",
+    "typescript/no-misused-promises": "error",
+    "typescript/unbound-method": "warn",
+    "typescript/no-base-to-string": "warn",
+    "typescript/await-thenable": "warn",
+    "typescript/no-this-alias": "warn",
+    "eslint/no-unused-vars": "warn",
+    "eslint/no-constant-binary-expression": "warn",
+    "unicorn/no-useless-fallback-in-spread": "warn",
+    "import/no-cycle": "error",
+    "import/no-unassigned-import": ["warn", { "allow": ["**/*.css"] }],
+    "no-console": ["warn", { "allow": ["warn", "error"] }],
+    "vue/require-typed-ref": "warn",
+    "vue/require-prop-types": "warn",
+    "vue/require-default-prop": "warn",
+    "vue/no-multiple-slot-args": "error",
+    "vue/define-props-declaration": "warn",
+    "vue/define-emits-declaration": "warn",
+    "vue/no-import-compiler-macros": "error",
+    "vue/component-definition-name-casing": "warn"
+  }
+}

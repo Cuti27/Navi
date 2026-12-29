@@ -2,9 +2,7 @@
   <div class="w-full max-w-sm">
     <Card>
       <CardHeader class="space-y-1">
-        <CardTitle class="headline-md tracking-tight">
-          Vincular con Navi
-        </CardTitle>
+        <CardTitle class="headline-md tracking-tight"> Vincular con Navi </CardTitle>
         <CardDescription class="font-mono text-xs uppercase tracking-widest text-muted-foreground">
           Token Maestro requerido
         </CardDescription>
@@ -12,9 +10,7 @@
       <form @submit.prevent="handleSubmit">
         <CardContent class="space-y-4">
           <div class="space-y-2">
-            <Label for="token" class="font-mono text-xs uppercase tracking-wider">
-              Token
-            </Label>
+            <Label for="token" class="font-mono text-xs uppercase tracking-wider"> Token </Label>
             <div class="relative">
               <Input
                 id="token"
@@ -52,38 +48,45 @@
 </template>
 
 <script setup lang="ts">
-import { Eye, EyeOff, Loader2 } from 'lucide-vue-next'
-import { Button } from '@/components/ui/button'
-import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from '@/components/ui/card'
-import { Input } from '@/components/ui/input'
-import { Label } from '@/components/ui/label'
+import { Eye, EyeOff, Loader2 } from 'lucide-vue-next';
+import { Button } from '@/components/ui/button';
+import {
+  Card,
+  CardContent,
+  CardDescription,
+  CardFooter,
+  CardHeader,
+  CardTitle,
+} from '@/components/ui/card';
+import { Input } from '@/components/ui/input';
+import { Label } from '@/components/ui/label';
 
-definePageMeta({ layout: 'auth' })
+definePageMeta({ layout: 'auth' });
 
-const tokenInput = ref('')
-const showPassword = ref(false)
-const isLoading = ref(false)
-const error = ref('')
+const tokenInput = ref('');
+const showPassword = ref(false);
+const isLoading = ref(false);
+const error = ref('');
 
-const auth = useAuthStore()
-const api = useNaviApi()
-const router = useRouter()
+const auth = useAuthStore();
+const api = useNaviApi();
+const router = useRouter();
 
 async function handleSubmit() {
-  error.value = ''
-  isLoading.value = true
+  error.value = '';
+  isLoading.value = true;
 
   try {
     // Store token temporarily to validate
-    auth.setToken(tokenInput.value.trim())
-    await api.getSessions()
-    await router.push('/')
+    auth.setToken(tokenInput.value.trim());
+    await api.getSessions();
+    await router.push('/');
   } catch (err) {
-    auth.clearToken()
-    error.value = 'Token inválido o backend no disponible'
-    console.error(err)
+    auth.clearToken();
+    error.value = 'Token inválido o backend no disponible';
+    console.error(err);
   } finally {
-    isLoading.value = false
+    isLoading.value = false;
   }
 }
 </script>

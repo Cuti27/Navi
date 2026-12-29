@@ -1,18 +1,18 @@
 <script setup lang="ts">
-import { ChevronDown } from 'lucide-vue-next'
-import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible'
-import type { ToolSummaryCall } from '~/lib/types'
+import { ChevronDown } from 'lucide-vue-next';
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible';
+import type { ToolSummaryCall } from '~/lib/types';
 
 const props = defineProps<{
-  calls: ToolSummaryCall[]
-}>()
+  calls: ToolSummaryCall[];
+}>();
 
-const open = ref(false)
+const open = ref(false);
 
 const label = computed(() => {
-  const count = props.calls.length
-  return `${count} tool${count > 1 ? 's' : ''} llamada${count > 1 ? 's' : ''}`
-})
+  const count = props.calls.length;
+  return `${count} tool${count > 1 ? 's' : ''} llamada${count > 1 ? 's' : ''}`;
+});
 </script>
 
 <template>
@@ -31,7 +31,9 @@ const label = computed(() => {
           class="rounded bg-muted px-2 py-1.5 text-xs font-mono"
         >
           <p class="font-semibold text-foreground">{{ call.toolName }}</p>
-          <pre class="mt-1 text-[10px] text-muted-foreground overflow-x-auto">{{ JSON.stringify(call.input, null, 2) }}</pre>
+          <pre class="mt-1 text-[10px] text-muted-foreground overflow-x-auto">{{
+            JSON.stringify(call.input, null, 2)
+          }}</pre>
         </div>
       </div>
     </CollapsibleContent>

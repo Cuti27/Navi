@@ -4,14 +4,14 @@ export type AgentState =
   | 'tool-calling'
   | 'awaiting-approval'
   | 'error'
-  | 'compacting'
+  | 'compacting';
 
 export const useAgentStore = defineStore('agent', () => {
-  const state = ref<AgentState>('idle')
+  const state = ref<AgentState>('idle');
 
   function setState(value: AgentState) {
-    state.value = value
+    state.value = value;
   }
 
-  return { state, setState }
-})
+  return { state, setState };
+});

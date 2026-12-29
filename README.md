@@ -8,10 +8,10 @@ Navi is a self-contained artificial intelligence assistant designed to run insid
 
 This repository is a pnpm workspace with two main packages:
 
-| Package | Description | Technologies |
-|---|---|---|
-| [`navi-core/`](./navi-core/README.md) | Orchestration backend, AI, memory, and MCP tools. | Hono, Node.js, Vercel AI SDK, Drizzle ORM, SQLite |
-| [`frontend/`](./frontend/README.md) | Web UI and installable PWA on iOS, Android, and desktop; also ready to target Tauri v2 in the future. | Nuxt 3, Tailwind v4, shadcn-nuxt, Pinia, @vite-pwa/nuxt |
+| Package                               | Description                                                                                           | Technologies                                            |
+| ------------------------------------- | ----------------------------------------------------------------------------------------------------- | ------------------------------------------------------- |
+| [`navi-core/`](./navi-core/README.md) | Orchestration backend, AI, memory, and MCP tools.                                                     | Hono, Node.js, Vercel AI SDK, Drizzle ORM, SQLite       |
+| [`frontend/`](./frontend/README.md)   | Web UI and installable PWA on iOS, Android, and desktop; also ready to target Tauri v2 in the future. | Nuxt 3, Tailwind v4, shadcn-nuxt, Pinia, @vite-pwa/nuxt |
 
 > 🇪🇸 [Versión en español](./README.es.md)
 
@@ -48,7 +48,7 @@ pnpm dev:web
 # Build both packages
 pnpm build
 
-# Run all tests
+# Run all tests (Vitest for both packages)
 pnpm test
 
 # Run tests with coverage
@@ -56,17 +56,66 @@ pnpm test:coverage
 
 # E2E tests (Playwright, dev server starts automatically)
 pnpm test:e2e
+
+# Code quality and formatting
+pnpm lint
+pnpm lint:fix
+pnpm format
+pnpm format:check
+pnpm check:all
+pnpm knip
+pnpm jscpd
+
+# Full quality + tests pipeline used by the project gate
+pnpm test:all
+pnpm verify:all
 ```
 
+Quality tooling is configured in `.oxlintrc.json` (oxlint), `.oxfmtrc.json` (oxfmt), `knip.json` (unused code/dependencies) and `.jscpd.json` (duplication threshold 3 %). `pnpm verify:all` chains `check:all` (`typecheck` + `lint` + `format:check`), `knip`, `jscpd`, and `test:all` (`test` + `build` + `test:e2e`).
+
 See [`AGENTS.md`](./AGENTS.md) for the full command list and project conventions.
+
+## AI providers and model roles
+
+`navi-core` routes models through `ModelRouter` and supports four providers: `openai` (including OpenAI-compatible `baseURL` endpoints), `anthropic`, `opencode`, and `google` (`@ai-sdk/google`). Configuration is split by role:
+
+- **`assistant`** — required main role (`AI_PROVIDER`, `AI_MODEL`, `AI_PROVIDER_API_KEY`, optional `AI_PROVIDER_API_URL`).
+- **`coder`** — optional (`CODER_AI_*`); it inherits the `assistant` provider/model when omitted and reuses the assistant API key/base URL when it points to the same provider.
+- **`vision`** — optional (`VISION_AI_*`) for multimodal image inputs; it inherits `assistant` when omitted (for `google`, `GOOGLE_GENERATIVE_AI_API_KEY` is accepted as a fallback key).
+- **Fallback** — optional (`FALLBACK_AI_*`) secondary endpoint.
+
+`GET /api/v1/providers/status` (protected by `MASTER_TOKEN`) returns the configured providers, models, sanitized base URLs, the `inherited` flag for `coder`/`vision`, `supportedProviders`, STT and `ntfy` status, never API keys. Configuration examples are available in `.env.example`.
+
+## Chat capabilities
+
+- **Background runs and reattach:** `SessionRunManager` decouples each run from the HTTP connection; closing the tab only detaches the local SSE reader. Reattach with `GET /api/v1/sessions/:id/stream`, cancel explicitly with `POST /api/v1/chat/:sessionId/cancel` (Stop button), and follow all sessions through the global SSE endpoint `GET /api/v1/sessions/events`. Home shows live `TRABAJANDO` / `APROBACIÓN` / `ERROR` badges per session.
+- **Images and optional vision role:** upload images with `POST /api/v1/files` (`multipart/form-data` with `sessionId` and `file`, up to 10 MB). The backend validates PNG/JPEG/GIF/WebP by magic bytes (never trusting the declared MIME type). The frontend compresses images to at most 1600 px before uploading and sends `attachmentIds` in `POST /api/v1/chat`; when images are present the backend resolves the optional `vision` role.
+- **Configurable speech-to-text:** `POST /api/v1/chat/transcribe` uses `STT_PROVIDER` (`auto` | `groq` | `openai-compatible` | `local` | `disabled`). With `auto`, setting only `GROQ_API_KEY` enables Groq `whisper-large-v3-turbo` on its free tier with **raw audio** (WebM/MP4/M4A/OGG/MP3/WAV) from iOS/mobile; otherwise it falls back to an OpenAI-compatible endpoint (`STT_API_URL`/`STT_API_KEY`) or local Whisper (`@huggingface/transformers` on `onnxruntime-node`). The `/status` page shows the active provider, model and raw-audio support.
+- **`ntfy` notifications on demand:** configure `NTFY_URL`, `NTFY_TOPIC` and optional `NTFY_TOKEN` (for example `https://ntfy.example.com`, LAN only when self-hosted). Navi only notifies through the `notify_send` tool when explicitly asked, or when the _Avísame_ toggle is enabled for an active run (`POST /api/v1/chat/:sessionId/notify-on-finish`).
+- **Status view:** `/status` displays AI providers (`assistant`, `coder`, `vision`, `fallback`), STT, `ntfy`, MCP servers and per-tool enable/disable toggles (`PATCH /api/v1/mcp/tools/:name`).
+- **CORS:** `API_CORS_ALLOW_METHODS` in `navi-core/src/middleware/cors.ts` includes `PUT` (used by prototype PIN management) alongside `GET`, `POST`, `PATCH`, `DELETE` and `OPTIONS`.
 
 ## PWA
 
 The frontend is distributed as a Progressive Web App. It can be installed directly from the browser without an App Store or Developer Program. See [`frontend/README.md`](./frontend/README.md#pwa-progressive-web-app) for platform-specific installation instructions.
 
+## Prototypes and authenticated previews
+
+Navi can create multi-file web prototypes in a disposable sandbox and optionally promote them to persistent projects.
+
+- **Storage:** `WORKSPACES_DIR` (default `./data/workspaces`, `/app/workspaces` in Docker) with `protos/` for disposable prototypes and `projects/` for promoted copies.
+- **Preview server:** served by `navi-core` on `PREVIEW_PORT=3002` at `/p/<slug>/<token>/`, with HMAC-signed tokens (`PREVIEW_SIGNING_SECRET` or derived from `MASTER_TOKEN`, `PREVIEW_TOKEN_TTL_SECONDS`), a dedicated public URL (`PREVIEW_PUBLIC_URL`) and a controlled hybrid CSP (`PREVIEW_ALLOW_CDNS=true` by default) that allows only specific public CDNs (`https://cdn.jsdelivr.net`, `https://unpkg.com`, and `https://tessdata.projectnaptha.com` in `connect-src`) while keeping LAN/`self` blocked in `connect-src`. Set `PREVIEW_ALLOW_CDNS=false` for the strict fallback with `connect-src 'none'`. Expose it on a separate origin from the main app.
+- **Optional PIN protection:** `PUT/DELETE /api/v1/prototypes/:slug/pin` stores a salted `scrypt` hash (4–32 characters without spaces) in `.prototype.json`. Unlocking issues an `HttpOnly`, `SameSite=Lax` signed cookie (12 h, `Secure` under HTTPS) bound to the slug and auth hash; failed attempts are rate-limited to 10 failures / 15 min per IP+slug.
+- **API:** `GET /api/v1/prototypes`, `POST /api/v1/prototypes/:slug/preview-token`, `PUT/DELETE /api/v1/prototypes/:slug/pin`, `GET /api/v1/prototypes/:slug/download` (ZIP), `POST /api/v1/prototypes/:slug/promote`, `DELETE /api/v1/prototypes/:slug`.
+- **Agent tools:** `prototype_list`, `prototype_read_file`, `prototype_create`, `prototype_write_files`, `prototype_get_preview_url` and `prototype_set_pin` are auto-approved; `prototype_delete` and `prototype_promote` require HITL approval.
+- **UI:** the mobile-friendly `/prototypes` page lists prototypes, downloads them as ZIP, edits them with Navi (`Editar con Navi` opens a new chat with `?draft=`), manages the optional PIN inline, promotes/deletes them and opens previews in a new tab with `target="_blank"` (with a direct link fallback for iOS Safari/PWA popup blocking).
+- **Generated aesthetic:** the system prompt defaults to a precise technical look inspired by Precision CAD / VaultTrack (isoPulse) using the Navi palette (`#fff8f6`, `#ffffff`, `#221a17`, `#55433d`, borders `#dbc1b9`, terracotta accent `#d97757`, slate `#526077`, 2–4 px corners, tabular numerals).
+
+See [`navi-core/README.md`](./navi-core/README.md#prototypes-and-preview) for the full contract and [`frontend/README.md`](./frontend/README.md) for the UI.
+
 ## Docker deployment
 
-The project includes multi-stage Dockerfiles and a `docker-compose.yml` ready for Portainer GitOps.
+The project includes multi-stage Dockerfiles (`navi-core/Dockerfile` on `node:24-slim`, `frontend/Dockerfile` on `node:24-alpine`) and a `docker-compose.yml` prepared for Dokploy/Compose.
 
 ### Local deployment
 
@@ -78,28 +127,36 @@ docker compose build
 docker compose up -d
 ```
 
-### Portainer GitOps deployment
+### Dokploy deployment
 
-1. Create a stack in Portainer → **Git repository**.
-2. Point to this repo, branch `main`, path `docker-compose.yml`.
-3. Enable **GitOps updates** (5-minute polling or webhook).
-4. Define the required environment variables in the stack:
+The stack is prepared for Dokploy/Compose deployment.
 
-| Variable | Required | Example |
-|---|---|---|
-| `AI_PROVIDER` | Yes | `opencode` |
-| `AI_MODEL` | Yes | `deepseek-v4-flash` |
-| `AI_PROVIDER_API_KEY` | Yes | `skey...` |
-| `MASTER_TOKEN` | Yes | `REPLACE_WITH_A_STRONG_RANDOM_TOKEN` (generate with `openssl rand -hex 32`) |
+1. Create/update the Compose stack in Dokploy pointing to this repository and `docker-compose.yml`.
+2. Ensure the external network exists on the host: `docker network create dokploy-network` if needed. Compose uses `${DOKPLOY_NETWORK:-dokploy-network}`; the legacy `jellyfin_default` network and `portainer-mcp` service are retired.
+3. Define at least the required environment variables in Dokploy's Environment panel:
 
-5. Deploy. Portainer will run `docker build` automatically.
+| Variable              | Required | Example                                                                     |
+| --------------------- | -------- | --------------------------------------------------------------------------- |
+| `AI_PROVIDER`         | Yes      | `opencode`                                                                  |
+| `AI_MODEL`            | Yes      | `deepseek-v4.1-flash`                                                       |
+| `AI_PROVIDER_API_KEY` | Yes      | `skey...`                                                                   |
+| `MASTER_TOKEN`        | Yes      | `REPLACE_WITH_A_STRONG_RANDOM_TOKEN` (generate with `openssl rand -hex 32`) |
+| `CORS_ORIGINS`        | Yes      | `https://navi.example.com`                                                  |
+| `ARR_MCP_TOKEN`       | Yes\*    | Bearer token for `arr-mcp`                                                  |
+| `RADARR_API_KEY`      | Yes\*    | Radarr API key                                                              |
+| `SONARR_API_KEY`      | Yes\*    | Sonarr API key                                                              |
+
+\* Required by `docker-compose.yml` interpolation when using the bundled `arr-mcp` service. Optional variables in `.env.example` cover additional providers/roles (including `VISION_AI_*`), streaming (`STREAM_INACTIVITY_MS`, default `120000`, range `10000..600000`), speech-to-text (`STT_PROVIDER`, `GROQ_API_KEY`, `STT_API_URL`, `STT_API_KEY`, `STT_MODEL`, `STT_LANGUAGE`), `ntfy` notifications (`NTFY_URL`, `NTFY_TOPIC`, `NTFY_TOKEN`), isoPulse (`ISOPULSE_MCP_URL`/`ISOPULSE_MCP_TOKEN`, both required; READ token only), workspaces/previews (`WORKSPACES_DIR`, `PREVIEW_PORT=3002`, `PREVIEW_SIGNING_SECRET`, `PREVIEW_PUBLIC_URL`, `PREVIEW_TOKEN_TTL_SECONDS`, `PREVIEW_ALLOW_CDNS=true` for the hybrid CSP or `false` for strict `connect-src 'none'`), and the optional Dokploy MCP wrapper.
+
+4. The optional Dokploy MCP is behind `docker compose --profile dokploy`; set `DOKPLOY_MCP_IMAGE` to your own HTTP wrapper image (there is no confirmed official HTTP image for `@dokploy/mcp`), and it runs without `npx` or `docker.sock`.
+5. Deploy from Dokploy and validate the deployment.
 
 ### GitHub Actions + GHCR
 
 The `.github/workflows/docker-publish.yml` workflow builds images and pushes them to GitHub Container Registry on push to `main`. To use it:
 
-1. Set `GITHUB_USER` to your GitHub username when running docker-compose (defaults to `cuti27`). You can override it: `GITHUB_USER=youruser docker compose up -d`.
-2. In Portainer, define the `GITHUB_USER` environment variable in the stack or switch the images from `build:` to `image:` to pull from GHCR directly.
+1. Set `GITHUB_USER` when running docker-compose (defaults to `cuti27`). You can override it: `GITHUB_USER=youruser docker compose up -d`.
+2. In Dokploy, define the `GITHUB_USER` environment variable in the stack or switch the images from `build:` to `image:` to pull from GHCR directly.
 3. The CI workflow uses `${{ github.repository_owner }}` automatically, so no additional configuration is needed in GitHub Actions.
 
 ## Development
@@ -108,26 +165,37 @@ The `.github/workflows/docker-publish.yml` workflow builds images and pushes the
 2. Run `pnpm dev` to start both services.
 3. Open the app at `http://localhost:3001`.
 4. The Swagger-documented API is available at `http://localhost:3000/api/v1/docs`.
+5. Authenticated previews for prototypes are served at `PREVIEW_PUBLIC_URL` (default `http://localhost:3002`).
 
 ## Tests
 
 Both packages use **Vitest**:
 
 ```bash
-pnpm test                      # All tests
-pnpm --filter navi-core test   # Backend only
-pnpm --filter frontend test    # Frontend only
+pnpm test                      # All tests (610 Vitest tests in 79 files)
+pnpm --filter navi-core test   # Backend only (50 files, 388 tests)
+pnpm --filter frontend test    # Frontend only (29 files, 222 tests)
 ```
 
-The frontend also includes E2E tests with Playwright:
+The frontend also includes E2E tests with Playwright (4 spec files, 16 tests):
 
 ```bash
 pnpm --filter frontend test:e2e
 ```
 
-## Web search
+Run the full gate (lint, format, typecheck, knip, jscpd, tests, build and E2E) with `pnpm verify:all`.
 
-`navi-core` ships with the **Exa** MCP server for web search by default (requires `EXA_API_KEY` in `navi-core/.env`). See [`navi-core/README.md`](./navi-core/README.md#mcp-and-human-in-the-loop-hitl) for more details.
+## MCP and Human-in-the-Loop (HITL)
+
+`navi-core` ships with MCP servers declared in `navi-core/mcp.config.json`:
+
+- `deepwiki` (HTTP docs) and `exa` (HTTP web search, requires `EXA_API_KEY`).
+- `arr` (`mcp-arr-lite` for Radarr/Sonarr; requires `ARR_MCP_TOKEN`, plus `RADARR_URL`/`RADARR_API_KEY` and `SONARR_URL`/`SONARR_API_KEY` in the compose `.env`).
+- `isopulse` (isoPulse Second Brain; requires both `ISOPULSE_MCP_URL` and `ISOPULSE_MCP_TOKEN` and uses **READ-only** tools; never use an `ADMIN` token).
+- `dokploy` (optional HTTP sidecar wrapper; requires `DOKPLOY_MCP_URL` and `DOKPLOY_MCP_TOKEN`, preset `minimal`).
+- `portainer` is **disabled** (retired) and `fetch` remains **disabled** due to the `private-ip` SSRF vulnerability in `mcp-fetch-server`.
+
+Servers with missing `requiredEnv` are skipped at startup, and `allowTools`/`denyTools` constrain which remote tools are exposed to the model (`denyTools` takes precedence). Tools not listed under `autoApproveTools` require HITL approval unless they are read-only memory/prototype tools or the explicit `notify_send` `ntfy` tool (which is only used on demand). See [`navi-core/README.md`](./navi-core/README.md#mcp-and-human-in-the-loop-hitl) for details.
 
 ## Media (Radarr / Sonarr)
 
@@ -138,13 +206,13 @@ Navi can fetch and download movies and series via the **`arr`** MCP server (`mcp
 `arr-mcp` must be able to reach Radarr and Sonarr. The compose connects `arr-mcp` to **two networks**:
 
 - `default` — the stack's own network, so `navi-core` can reach `arr-mcp` at `http://arr-mcp:3000/mcp`.
-- `jellyfin_default` (external) — a **shared network with your media stack** (Jellyfin + Radarr + Sonarr). The `arr` service joins it so it can reach Radarr/Sonarr when they run on a separate network or behind custom domains.
+- `dokploy_network` — the external `${DOKPLOY_NETWORK:-dokploy-network}` network shared with Dokploy/Traefik and the rest of the stack. The `arr` service joins it so it can reach Radarr/Sonarr when they run behind custom domains or on that network.
 
-The external network must already exist on the Docker host before deploying (`docker network create jellyfin_default` if it doesn't). It is configurable via `JELLYFIN_NETWORK` (default `jellyfin_default`).
+The external network must already exist on the Docker host before deploying (`docker network create dokploy-network` if it doesn't; Dokploy normally creates it). It is configurable via `DOKPLOY_NETWORK` (default `dokploy-network`).
 
 **Custom-domain workarounds.** If `RADARR_URL`/`SONARR_URL` point to a public hostname (e.g. `https://sonarr.example.com`) instead of a container name:
 
-- **DNS split-horizon**: ensure the hostname resolves inside Docker. If it points to your public IP, the container may not be able to reach it (hairpin NAT / firewall). A common fix is adding a `hosts` entry mapping the hostname to the container's IP, or using the internal container name (`http://sonarr:8989`) when both are on `jellyfin_default`.
+- **DNS split-horizon**: ensure the hostname resolves inside Docker. If it points to your public IP, the container may not be able to reach it (hairpin NAT / firewall). A common fix is adding a `hosts` entry mapping the hostname to the container's IP, or using the internal container name (`http://sonarr:8989`) when both are on `dokploy_network`.
 - **Reverse proxy path**: if Sonarr/Radarr are behind a reverse proxy that requires a `Host` header, configure the proxy accordingly; `arr-mcp` does not add custom headers per tool.
 - **TLS**: the Arr apps and `arr-mcp` use their own API keys; `arr-mcp` does not terminate TLS. Terminate TLS at the reverse proxy and use `http://` between containers when possible.
 - **Debugging**: from inside the container, run `docker exec navi_arr-mcp sh -c 'wget -qO- --header="X-Api-Key: $SONARR_API_KEY" "https://sonarr.example.com/api/v3/series/lookup?term=test"'` and check the HTTP code. A `401`/`403` is an API-key/URL issue; a hang or timeout means a connectivity/routing problem (not a code bug in `arr-mcp`).
@@ -153,6 +221,9 @@ The external network must already exist on the Docker host before deploying (`do
 
 - All API routes (`/api/v1/*`) are protected by a **Master Token** (`MASTER_TOKEN`).
 - The frontend never stores LLM credentials; these live only in `navi-core` environment variables.
+- Prototype previews use HMAC-signed, time-limited URLs on a separate origin and a controlled hybrid CSP (public CDNs allowed; LAN/`self` blocked in `connect-src`; strict `connect-src 'none'` with `PREVIEW_ALLOW_CDNS=false`); optional PINs are stored as salted `scrypt` hashes and unlock via a signed `HttpOnly` cookie with rate limiting (10 failures / 15 min). Keep `:3002` behind Traefik/preview domain and never expose it directly to the Internet.
+- Uploaded images are validated by magic bytes (PNG/JPEG/GIF/WebP only) and capped at 10 MB; `ntfy` notifications are LAN-only and sent only on explicit request or with the _Avísame_ toggle.
+- The `isopulse` MCP must use a **READ-only** token; the optional `dokploy-mcp` sidecar runs without `docker.sock` and with `no-new-privileges:true`.
 
 ## Additional documentation
 

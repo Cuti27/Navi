@@ -1,79 +1,123 @@
 <script setup lang="ts">
-import { ArrowLeft } from 'lucide-vue-next'
-import { Button } from '@/components/ui/button'
-import NaviFaceV2 from '@/components/navi/NaviFaceV2.vue'
-import MessageList from '@/components/chat/MessageList.vue'
-import ChatInput from '@/components/chat/ChatInput.vue'
-import ApprovalCard from '@/components/chat/ApprovalCard.vue'
+import { ArrowLeft, Bell, BellRing } from 'lucide-vue-next';
+import { Button } from '@/components/ui/button';
+import NaviFaceV3 from '@/components/navi/NaviFaceV3.vue';
+import MessageList from '@/components/chat/MessageList.vue';
+import ChatInput from '@/components/chat/ChatInput.vue';
+import ApprovalCard from '@/components/chat/ApprovalCard.vue';
+import type { UploadedFile } from '~/lib/types';
 
-const route = useRoute()
-const router = useRouter()
-const api = useNaviApi()
-const agent = useAgentStore()
+const route = useRoute();
+const router = useRouter();
+const api = useNaviApi();
+const agent = useAgentStore();
 const {
   messages,
   isStreaming,
   error,
+  statusMessage,
   pendingApprovals,
+  notifyOnFinish,
   sendMessage,
   submitApproval,
   loadHistory,
   loadPendingApprovals,
   resetMessages,
-  cancel,
-} = useSseChat()
+  detach,
+  stopGeneration,
+  toggleNotifyOnFinish,
+  attachToActiveRun,
+} = useSseChat();
 
-const sessionId = computed(() => route.params.id as string)
-const sessionTitle = ref('Cargando...')
-const inputText = ref('')
+const sessionId = computed(() => route.params.id as string);
+const sessionTitle = ref('Cargando...');
+const inputText = ref('');
+const sttAcceptsRawAudio = ref(false);
+const ntfyEnabled = ref(false);
+
+async function loadProviderStatus() {
+  try {
+    const status = await api.getProvidersStatus?.();
+    sttAcceptsRawAudio.value = Boolean(status?.stt?.acceptsRawAudio);
+    ntfyEnabled.value = Boolean(status?.ntfy?.enabled);
+  } catch (err) {
+    console.error('Failed to load providers status', err);
+  }
+}
 
 async function loadSession() {
+  const draft = route.query.draft;
+  if (typeof draft === 'string' && draft.trim() && !inputText.value) {
+    inputText.value = draft;
+  }
+
+  void loadProviderStatus();
+
   try {
-    const { session, messages: msgs } = await api.getSession(sessionId.value)
-    sessionTitle.value = session.title
-    loadHistory(msgs)
-    await loadPendingApprovals(sessionId.value)
+    const { session, messages: msgs, activeRun } = await api.getSession(sessionId.value);
+    sessionTitle.value = session.title;
+    loadHistory(msgs);
+    await loadPendingApprovals(sessionId.value);
+    if (activeRun) {
+      void attachToActiveRun(sessionId.value, activeRun);
+    }
   } catch (err) {
-    console.error(err)
-    error.value = 'No se pudo cargar la conversación'
-    agent.setState('error')
+    console.error(err);
+    error.value = 'No se pudo cargar la conversación';
+    agent.setState('error');
   }
 }
 
 async function handleSend() {
-  const text = inputText.value.trim()
-  if (!text) return
-  inputText.value = ''
-  await sendMessage(sessionId.value, text)
+  const text = inputText.value.trim();
+  if (!text) return;
+  inputText.value = '';
+  await sendMessage(sessionId.value, text);
+}
+
+async function handleSendWithAttachments(payload: { text: string; attachments: UploadedFile[] }) {
+  const text = payload.text.trim();
+  if (!text && payload.attachments.length === 0) return;
+  inputText.value = '';
+  await sendMessage(sessionId.value, text, payload.attachments);
 }
 
 async function handleTranscribed(text: string) {
-  const trimmed = text.trim()
+  const trimmed = text.trim();
   if (trimmed) {
-    await sendMessage(sessionId.value, trimmed)
+    await sendMessage(sessionId.value, trimmed);
   }
 }
 
 async function handleApprove(approvalId: string) {
-  await submitApproval(sessionId.value, approvalId, true)
+  await submitApproval(sessionId.value, approvalId, true);
 }
 
 async function handleDeny(approvalId: string) {
-  await submitApproval(sessionId.value, approvalId, false, 'Usuario canceló la acción')
+  await submitApproval(sessionId.value, approvalId, false, 'Usuario canceló la acción');
+}
+
+async function handleToggleNotify() {
+  try {
+    await toggleNotifyOnFinish(sessionId.value);
+  } catch (err) {
+    console.error('Failed to toggle notify on finish', err);
+  }
 }
 
 onMounted(() => {
-  loadSession()
-})
+  loadSession();
+});
 
 onBeforeUnmount(() => {
-  cancel()
-})
+  detach();
+});
 
 watch(sessionId, () => {
-  resetMessages()
-  loadSession()
-})
+  detach();
+  resetMessages();
+  loadSession();
+});
 </script>
 
 <template>
@@ -83,20 +127,15 @@ watch(sessionId, () => {
       data-testid="chat-navi-column"
       class="hidden md:flex md:w-1/2 md:max-w-[520px] md:flex-none md:h-full md:items-center md:justify-center md:bg-card/30 md:border-r md:border-border md:overflow-hidden"
     >
-      <NaviFaceV2
-        :state="agent.state"
-        :with-background="false"
-        :size="400"
-      />
+      <NaviFaceV3 :state="agent.state" :with-background="false" :size="400" />
     </div>
 
     <!-- Right: chat -->
-    <div
-      data-testid="chat-content-column"
-      class="flex flex-col flex-1 min-w-0 h-full"
-    >
+    <div data-testid="chat-content-column" class="flex flex-col flex-1 min-w-0 h-full">
       <!-- Navbar -->
-      <div class="shrink-0 h-14 border-b border-border flex items-center px-4 md:px-6 gap-3 bg-card min-w-0 pt-safe">
+      <div
+        class="shrink-0 h-14 border-b border-border flex items-center px-4 md:px-6 gap-3 bg-card min-w-0 pt-safe"
+      >
         <Button variant="ghost" size="icon" class="shrink-0" @click="router.push('/')">
           <ArrowLeft class="h-5 w-5" />
         </Button>
@@ -108,19 +147,40 @@ watch(sessionId, () => {
         data-testid="chat-mobile-navi"
         class="shrink-0 h-20 border-b border-border bg-card/40 flex items-center justify-center overflow-hidden min-w-0 md:hidden"
       >
-        <NaviFaceV2
-          :state="agent.state"
-          :with-background="false"
-          :size="64"
-        />
+        <NaviFaceV3 :state="agent.state" :with-background="false" :size="64" />
       </div>
 
       <!-- Messages -->
       <div class="flex-1 min-h-0 min-w-0">
-        <MessageList
-          :messages="messages"
-          :is-streaming="isStreaming"
-        />
+        <MessageList :messages="messages" :is-streaming="isStreaming" />
+      </div>
+
+      <!-- Status bar -->
+      <div
+        v-if="isStreaming && (statusMessage || ntfyEnabled)"
+        data-testid="chat-status-bar"
+        role="status"
+        aria-live="polite"
+        class="shrink-0 px-4 py-1.5 border-t border-border bg-card/60 flex items-center gap-2 min-w-0"
+      >
+        <span class="h-2 w-2 rounded-full bg-primary animate-pulse shrink-0" aria-hidden="true" />
+        <span v-if="statusMessage" class="font-mono text-xs text-muted-foreground truncate">
+          {{ statusMessage }}
+        </span>
+        <Button
+          v-if="ntfyEnabled"
+          data-testid="notify-on-finish-toggle"
+          type="button"
+          size="sm"
+          variant="ghost"
+          class="ml-auto h-6 shrink-0 px-2 text-xs font-mono"
+          :aria-pressed="notifyOnFinish"
+          @click="handleToggleNotify"
+        >
+          <BellRing v-if="notifyOnFinish" class="h-3 w-3" />
+          <Bell v-else class="h-3 w-3" />
+          <span>{{ notifyOnFinish ? 'Aviso activo' : 'Avísame' }}</span>
+        </Button>
       </div>
 
       <!-- Error bar -->
@@ -143,7 +203,12 @@ watch(sessionId, () => {
         <ChatInput
           v-model="inputText"
           :disabled="isStreaming"
+          :is-streaming="isStreaming"
+          :accepts-raw-audio="sttAcceptsRawAudio"
+          :session-id="sessionId"
           @send="handleSend"
+          @send-with-attachments="handleSendWithAttachments"
+          @stop="stopGeneration(sessionId)"
           @transcribed="handleTranscribed"
         />
       </div>

@@ -4,11 +4,7 @@
       "name": "deepwiki",
       "enabled": true,
       "url": "https://mcp.deepwiki.com/mcp",
-      "autoApproveTools": [
-        "read_wiki_structure",
-        "read_wiki_contents",
-        "ask_question"
-      ]
+      "autoApproveTools": ["read_wiki_structure", "read_wiki_contents", "ask_question"]
     },
     {
       "name": "exa",
@@ -18,29 +14,20 @@
       "headers": {
         "Authorization": "Bearer ${EXA_API_KEY}"
       },
-      "autoApproveTools": [
-        "web_search_exa",
-        "web_fetch_exa"
-      ]
+      "requiredEnv": ["EXA_API_KEY"],
+      "autoApproveTools": ["web_search_exa", "web_fetch_exa"]
     },
     {
       "name": "fetch",
       "enabled": false,
       "transport": "stdio",
       "command": "npx",
-      "args": [
-        "-y",
-        "mcp-fetch-server"
-      ],
-      "autoApproveTools": [
-        "fetch_readable",
-        "fetch_markdown",
-        "fetch_txt"
-      ]
+      "args": ["-y", "mcp-fetch-server"],
+      "autoApproveTools": ["fetch_readable", "fetch_markdown", "fetch_txt"]
     },
     {
       "name": "portainer",
-      "enabled": true,
+      "enabled": false,
       "transport": "http",
       "url": "${PORTAINER_MCP_URL:-http://portainer-mcp:3000/mcp}",
       "headers": {
@@ -64,10 +51,56 @@
       "headers": {
         "Authorization": "Bearer ${ARR_MCP_TOKEN}"
       },
+      "requiredEnv": ["ARR_MCP_TOKEN"],
+      "autoApproveTools": ["radarr_lookup", "sonarr_lookup", "list_indexers"]
+    },
+    {
+      "name": "isopulse",
+      "enabled": true,
+      "transport": "http",
+      "url": "${ISOPULSE_MCP_URL}",
+      "headers": {
+        "Authorization": "Bearer ${ISOPULSE_MCP_TOKEN}"
+      },
+      "requiredEnv": ["ISOPULSE_MCP_URL", "ISOPULSE_MCP_TOKEN"],
+      "allowTools": [
+        "kb_index",
+        "kb_search",
+        "kb_get_page",
+        "kb_context_pack",
+        "kb_graph",
+        "get_topology",
+        "get_live_metrics",
+        "list_sources",
+        "search_docs"
+      ],
       "autoApproveTools": [
-        "radarr_lookup",
-        "sonarr_lookup",
-        "list_indexers"
+        "kb_index",
+        "kb_search",
+        "kb_get_page",
+        "kb_context_pack",
+        "kb_graph",
+        "get_topology",
+        "get_live_metrics",
+        "list_sources",
+        "search_docs"
+      ]
+    },
+    {
+      "name": "dokploy",
+      "enabled": true,
+      "transport": "http",
+      "url": "${DOKPLOY_MCP_URL:-http://dokploy-mcp:3000/mcp}",
+      "headers": {
+        "Authorization": "Bearer ${DOKPLOY_MCP_TOKEN}"
+      },
+      "requiredEnv": ["DOKPLOY_MCP_URL", "DOKPLOY_MCP_TOKEN"],
+      "autoApproveTools": [
+        "project-all",
+        "project-one",
+        "application-one",
+        "server-all",
+        "server-one"
       ]
     }
   ]

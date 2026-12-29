@@ -5,5 +5,5 @@
  * such as current date/time and environment information.
  */
 export interface SystemPromptBuilder {
-    build(): string
+  build(): string;
 }

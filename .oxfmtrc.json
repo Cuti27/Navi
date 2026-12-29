@@ -1,0 +1,28 @@
+{
+  "$schema": "./node_modules/oxfmt/configuration_schema.json",
+  "printWidth": 100,
+  "tabWidth": 2,
+  "useTabs": false,
+  "semi": true,
+  "singleQuote": true,
+  "trailingComma": "all",
+  "ignorePatterns": [
+    "dist/**",
+    "navi-core/dist/**",
+    "frontend/.nuxt/**",
+    "frontend/.output/**",
+    "**/node_modules/**",
+    "**/coverage/**",
+    "navi-core/data/**",
+    "navi-core/drizzle/**",
+    ".tmp/**",
+    ".playwright-mcp/**",
+    "frontend/components/ui/**",
+    "frontend/test-results/**",
+    "frontend/playwright-report/**",
+    "pnpm-lock.yaml",
+    "navi-core/pnpm-lock.yaml",
+    "docker-compose.yml",
+    "minecraft-storage-plan.html"
+  ]
+}

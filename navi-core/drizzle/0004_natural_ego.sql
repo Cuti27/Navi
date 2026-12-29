@@ -1,0 +1,1 @@
+CREATE INDEX `messages_session_created_idx` ON `messages` (`session_id`,`created_at`);

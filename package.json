@@ -2,7 +2,6 @@
   "name": "navi",
   "version": "0.1.0",
   "private": true,
-  "packageManager": "pnpm@11.13.1",
   "scripts": {
     "dev": "concurrently \"pnpm dev:core\" \"pnpm dev:web\" --names core,web --prefix-colors auto",
     "dev:core": "pnpm --filter navi-core dev",
@@ -10,11 +9,26 @@
     "build": "pnpm -r build",
     "start": "pnpm --filter navi-core start",
     "typecheck": "pnpm -r typecheck",
+    "lint": "oxlint --type-aware",
+    "lint:fix": "oxlint --type-aware --fix",
+    "format": "oxfmt --write .",
+    "format:check": "oxfmt --check .",
+    "check:all": "pnpm typecheck && pnpm lint && pnpm format:check",
+    "knip": "knip",
+    "jscpd": "jscpd navi-core/src frontend/composables frontend/stores frontend/lib frontend/pages frontend/components",
     "test": "pnpm -r --if-present test",
     "test:coverage": "pnpm -r --if-present test:coverage",
-    "test:e2e": "pnpm --filter frontend test:e2e"
+    "test:e2e": "pnpm --filter frontend test:e2e",
+    "test:all": "pnpm test && pnpm build && pnpm test:e2e",
+    "verify:all": "pnpm check:all && pnpm knip && pnpm jscpd && pnpm test:all"
   },
   "devDependencies": {
-    "concurrently": "^9.1.0"
-  }
+    "concurrently": "^9.1.0",
+    "jscpd": "^5.5.0",
+    "knip": "^6.59.0",
+    "oxfmt": "^0.85.0",
+    "oxlint": "^1.100.0",
+    "oxlint-tsgolint": "^7.1.2000"
+  },
+  "packageManager": "pnpm@11.13.1"
 }

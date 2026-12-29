@@ -25,17 +25,32 @@ jobs:
 
       - run: pnpm install --frozen-lockfile
 
-      - name: Typecheck backend
-        run: pnpm --filter navi-core exec tsc --noEmit
+      - name: Typecheck, lint and format check
+        run: pnpm check:all
 
-      - name: Typecheck frontend
-        run: pnpm --filter frontend typecheck
+      - name: Dead code and dependency check
+        run: pnpm knip
 
-      - name: Test backend
-        run: pnpm --filter navi-core test
+      - name: Test backend and frontend
+        run: pnpm test
 
-      - name: Test frontend
-        run: pnpm --filter frontend test
+      - name: Build packages
+        run: pnpm build
+
+      - name: Install Playwright Chromium
+        run: pnpm --filter frontend exec playwright install --with-deps chromium
+
+      - name: End-to-end tests
+        run: pnpm test:e2e
+
+      - name: Upload Playwright report
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-report
+          path: frontend/playwright-report/
+          retention-days: 7
+          if-no-files-found: ignore
 
   build-core:
     needs: test

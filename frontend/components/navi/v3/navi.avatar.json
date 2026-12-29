@@ -1,0 +1,93 @@
+{
+  "name": "Navi",
+  "body": {
+    "primary": {
+      "type": "sphere",
+      "width": 152,
+      "height": 152,
+      "depth": 147.707,
+      "roundness": 1
+    },
+    "nodes": [
+      {
+        "surface": {
+          "type": "sphere",
+          "width": 32.251,
+          "height": 36.475,
+          "depth": 44.493,
+          "roundness": 1
+        },
+        "position": [-46.954, 57.849, 49.944],
+        "rotation": [0, 0, 0]
+      },
+      {
+        "surface": {
+          "type": "sphere",
+          "width": 32.251,
+          "height": 36.475,
+          "depth": 44.493,
+          "roundness": 1
+        },
+        "position": [46.252, 57.533, 49.636],
+        "rotation": [0, 0, 0]
+      },
+      {
+        "color": "#738f8a",
+        "surface": {
+          "type": "capsule",
+          "width": 24,
+          "height": 52,
+          "depth": 24,
+          "roundness": 1
+        },
+        "position": [-78, 14, -16],
+        "rotation": [0, 0, 22]
+      },
+      {
+        "color": "#738f8b",
+        "surface": {
+          "type": "capsule",
+          "width": 24,
+          "height": 52,
+          "depth": 24,
+          "roundness": 1
+        },
+        "position": [78, 14, -16],
+        "rotation": [0, 0, -22]
+      }
+    ]
+  },
+  "colors": {
+    "body": "#738f88",
+    "eyes": "#221a17"
+  },
+  "face": {
+    "eyes": {
+      "width": 1.15,
+      "height": 0.8,
+      "gap": 1.05,
+      "shiftY": -0.08
+    },
+    "nose": {
+      "enabled": false,
+      "shape": "inverted-triangle",
+      "roundness": 50,
+      "width": 14,
+      "height": 11,
+      "x": 0,
+      "y": 22,
+      "angle": 0
+    },
+    "mouth": {
+      "enabled": false,
+      "shape": "curve",
+      "curve": 45,
+      "width": 20,
+      "height": 6,
+      "x": 0,
+      "y": 35,
+      "angle": 0
+    },
+    "perspective": 1
+  }
+}

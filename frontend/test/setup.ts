@@ -1,12 +1,12 @@
-import '@testing-library/jest-dom/vitest'
-import { afterEach, afterAll } from 'vitest'
-import { setupServer } from 'msw/node'
-import { handlers } from './mock-server/handlers'
+import '@testing-library/jest-dom/vitest';
+import { afterEach, afterAll } from 'vitest';
+import { setupServer } from 'msw/node';
+import { handlers } from './mock-server/handlers';
 
-const server = setupServer(...handlers)
+const server = setupServer(...handlers);
 
-server.listen({ onUnhandledRequest: 'error' })
+server.listen({ onUnhandledRequest: 'error' });
 
-afterEach(() => server.resetHandlers())
+afterEach(() => server.resetHandlers());
 
-afterAll(() => server.close())
+afterAll(() => server.close());

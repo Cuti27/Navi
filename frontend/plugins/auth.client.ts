@@ -1,18 +1,18 @@
 export default defineNuxtPlugin(async () => {
-  const auth = useAuthStore()
-  await auth.hydrate()
+  const auth = useAuthStore();
+  await auth.hydrate();
 
-  const route = useRoute()
-  const router = useRouter()
+  const route = useRoute();
+  const router = useRouter();
 
   if (route.path === '/login') {
     if (auth.isAuthenticated) {
-      await router.replace('/')
+      await router.replace('/');
     }
-    return
+    return;
   }
 
   if (!auth.isAuthenticated) {
-    await router.replace('/login')
+    await router.replace('/login');
   }
-})
+});

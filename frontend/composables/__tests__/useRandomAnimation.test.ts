@@ -1,17 +1,17 @@
-import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { useRandomAnimation } from '../useRandomAnimation'
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { useRandomAnimation } from '../useRandomAnimation';
 
 describe('useRandomAnimation', () => {
   beforeEach(() => {
-    vi.useFakeTimers()
-  })
+    vi.useFakeTimers();
+  });
 
   afterEach(() => {
-    vi.useRealTimers()
-  })
+    vi.useRealTimers();
+  });
 
   it('starts inactive', () => {
-    const { active } = useRandomAnimation(100, 200, 10)
-    expect(active.value).toBe(false)
-  })
-})
+    const { active } = useRandomAnimation(100, 200, 10);
+    expect(active.value).toBe(false);
+  });
+});

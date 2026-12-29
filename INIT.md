@@ -102,25 +102,25 @@ Phase 6: Reactive UI and Multiplatform: Implementation of Navi's visual animatio
 
 ### Table: sessions
 
-| Column | Type | Description |
-|---|---|---|
-| id | UUID (PK) | Unique chat session identifier. |
-| title | TEXT | Automatically generated title. |
-| context_summary | TEXT | Compacted conversation summary. |
-| created_at | TIMESTAMP | Creation date. |
-| updated_at | TIMESTAMP | Last modification. |
+| Column          | Type      | Description                     |
+| --------------- | --------- | ------------------------------- |
+| id              | UUID (PK) | Unique chat session identifier. |
+| title           | TEXT      | Automatically generated title.  |
+| context_summary | TEXT      | Compacted conversation summary. |
+| created_at      | TIMESTAMP | Creation date.                  |
+| updated_at      | TIMESTAMP | Last modification.              |
 
 ### Table: messages
 
-| Column | Type | Description |
-|---|---|---|
-| id | UUID (PK) | Unique message identifier. |
-| session_id | UUID (FK) | Relation to the sessions table. |
-| role | VARCHAR | Sender role: user, assistant, system, or tool. |
-| content | TEXT | Text content of the message. |
-| image_url | TEXT | (Optional) Path of the attached image. |
-| tool_calls | JSON | (Optional) Record of executed MCP tools. |
-| created_at | TIMESTAMP | Send date. |
+| Column     | Type      | Description                                    |
+| ---------- | --------- | ---------------------------------------------- |
+| id         | UUID (PK) | Unique message identifier.                     |
+| session_id | UUID (FK) | Relation to the sessions table.                |
+| role       | VARCHAR   | Sender role: user, assistant, system, or tool. |
+| content    | TEXT      | Text content of the message.                   |
+| image_url  | TEXT      | (Optional) Path of the attached image.         |
+| tool_calls | JSON      | (Optional) Record of executed MCP tools.       |
+| created_at | TIMESTAMP | Send date.                                     |
 
 7. User Interfaces (UI/UX)
 

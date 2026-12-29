@@ -1,0 +1,24 @@
+{
+  "clips": [],
+  "states": [
+    {
+      "name": "navi-idle",
+      "clips": ["Idle_B"]
+    },
+    {
+      "name": "navi-thinking",
+      "clips": ["Idle_D", "Idle_B", "Idle_B"],
+      "face": "inspecting"
+    },
+    {
+      "name": "navi-awaiting",
+      "clips": ["Idle_D", "Idle_B"],
+      "face": "calm"
+    },
+    {
+      "name": "navi-error",
+      "clips": ["Blocked_B"]
+    }
+  ],
+  "faces": []
+}

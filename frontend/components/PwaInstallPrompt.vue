@@ -16,88 +16,86 @@
             <X class="h-4 w-4" />
           </Button>
         </div>
-        <Button v-if="canInstall" class="w-full" size="sm" @click="install">
-          Instalar app
-        </Button>
+        <Button v-if="canInstall" class="w-full" size="sm" @click="install"> Instalar app </Button>
       </CardContent>
     </Card>
   </div>
 </template>
 
 <script setup lang="ts">
-import { X } from 'lucide-vue-next'
-import { Button } from '@/components/ui/button'
-import { Card, CardContent } from '@/components/ui/card'
+import { X } from 'lucide-vue-next';
+import { Button } from '@/components/ui/button';
+import { Card, CardContent } from '@/components/ui/card';
 
 interface BeforeInstallPromptEvent extends Event {
-  prompt: () => Promise<void>
-  userChoice: Promise<{ outcome: 'accepted' | 'dismissed' }>
+  prompt: () => Promise<void>;
+  userChoice: Promise<{ outcome: 'accepted' | 'dismissed' }>;
 }
 
-const visible = ref(false)
-const canInstall = ref(false)
-const deferredPrompt = ref<BeforeInstallPromptEvent | null>(null)
-const isIOS = ref(false)
+const visible = ref(false);
+const canInstall = ref(false);
+const deferredPrompt = ref<BeforeInstallPromptEvent | null>(null);
+const isIOS = ref(false);
 
 const message = computed(() => {
   if (canInstall.value) {
-    return 'Añade Navi a tu pantalla de inicio para un acceso rápido.'
+    return 'Añade Navi a tu pantalla de inicio para un acceso rápido.';
   }
   if (isIOS.value) {
-    return 'En Safari, pulsa Compartir y selecciona "Añadir a pantalla de inicio".'
+    return 'En Safari, pulsa Compartir y selecciona "Añadir a pantalla de inicio".';
   }
-  return 'Tu navegador permite instalar Navi como app.'
-})
+  return 'Tu navegador permite instalar Navi como app.';
+});
 
 function detectIOS() {
-  if (typeof navigator === 'undefined') return false
-  const ua = navigator.userAgent.toLowerCase()
-  return /iphone|ipad|ipod/.test(ua)
+  if (typeof navigator === 'undefined') return false;
+  const ua = navigator.userAgent.toLowerCase();
+  return /iphone|ipad|ipod/.test(ua);
 }
 
 function onBeforeInstallPrompt(event: Event) {
-  event.preventDefault()
-  deferredPrompt.value = event as BeforeInstallPromptEvent
-  canInstall.value = true
-  visible.value = true
+  event.preventDefault();
+  deferredPrompt.value = event as BeforeInstallPromptEvent;
+  canInstall.value = true;
+  visible.value = true;
 }
 
 async function install() {
-  if (!deferredPrompt.value) return
-  await deferredPrompt.value.prompt()
-  const { outcome } = await deferredPrompt.value.userChoice
+  if (!deferredPrompt.value) return;
+  await deferredPrompt.value.prompt();
+  const { outcome } = await deferredPrompt.value.userChoice;
   if (outcome === 'accepted') {
-    deferredPrompt.value = null
-    canInstall.value = false
-    visible.value = false
+    deferredPrompt.value = null;
+    canInstall.value = false;
+    visible.value = false;
   }
 }
 
 function dismiss() {
-  visible.value = false
+  visible.value = false;
 }
 
 function isStandalone(): boolean {
-  if (typeof window === 'undefined') return false
-  const nav = navigator as Navigator & { standalone?: boolean }
+  if (typeof window === 'undefined') return false;
+  const nav = navigator as Navigator & { standalone?: boolean };
   return (
     window.matchMedia('(display-mode: standalone)').matches ||
     window.matchMedia('(display-mode: fullscreen)').matches ||
     nav.standalone === true
-  )
+  );
 }
 
 onMounted(() => {
-  if (isStandalone()) return
-  isIOS.value = detectIOS()
+  if (isStandalone()) return;
+  isIOS.value = detectIOS();
   if ('BeforeInstallPromptEvent' in window) {
-    window.addEventListener('beforeinstallprompt', onBeforeInstallPrompt)
+    window.addEventListener('beforeinstallprompt', onBeforeInstallPrompt);
   } else if (isIOS.value) {
-    visible.value = true
+    visible.value = true;
   }
-})
+});
 
 onUnmounted(() => {
-  window.removeEventListener('beforeinstallprompt', onBeforeInstallPrompt)
-})
+  window.removeEventListener('beforeinstallprompt', onBeforeInstallPrompt);
+});
 </script>

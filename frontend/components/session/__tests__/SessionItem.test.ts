@@ -1,67 +1,153 @@
-import { describe, it, expect } from 'vitest'
-import { mountSuspended } from '@nuxt/test-utils/runtime'
-import SessionItem from '../SessionItem.vue'
+import { describe, it, expect } from 'vitest';
+import { mountSuspended } from '@nuxt/test-utils/runtime';
+import type { Session } from '~/lib/types';
+import SessionItem from '../SessionItem.vue';
 
 describe('SessionItem', () => {
-  const session = {
+  const session: Session = {
     id: 's1',
     title: 'Test Chat',
     contextSummary: null,
     createdAt: '2026-07-13T10:00:00.000Z',
     updatedAt: '2026-07-13T12:00:00.000Z',
-  }
+  };
 
   it('renders session title', async () => {
     const wrapper = await mountSuspended(SessionItem, {
       props: { session },
-    })
-    expect(wrapper.text()).toContain('Test Chat')
-  })
+    });
+    expect(wrapper.text()).toContain('Test Chat');
+  });
 
-  it('renders formatted date', async () => {
+  it('renders formatted date with tabular numbers', async () => {
     const wrapper = await mountSuspended(SessionItem, {
       props: { session },
-    })
-    expect(wrapper.text()).toContain('2026')
-  })
+    });
+    expect(wrapper.text()).toContain('2026');
+    const date = wrapper.find('[data-testid="session-item"] .tabular-nums');
+    expect(date.exists()).toBe(true);
+  });
 
-  it('emits select on click', async () => {
+  it('renders a root container with sibling buttons and no nested buttons', async () => {
     const wrapper = await mountSuspended(SessionItem, {
       props: { session },
-    })
-    await wrapper.trigger('click')
-    expect(wrapper.emitted('select')).toHaveLength(1)
-    expect(wrapper.emitted('select')![0]).toEqual(['s1'])
-  })
+    });
+    const root = wrapper.find('[data-testid="session-item"]');
+    expect(root.exists()).toBe(true);
+    expect(root.element.tagName).toBe('DIV');
+    expect(wrapper.find('[data-testid="session-select-button"]').exists()).toBe(true);
+    expect(wrapper.find('[data-testid="session-delete-button"]').exists()).toBe(true);
+    expect(wrapper.findAll('button button')).toHaveLength(0);
+  });
 
-  it('emits delete on trash icon click', async () => {
+  it('emits select on select button click', async () => {
     const wrapper = await mountSuspended(SessionItem, {
       props: { session },
-    })
-    // The trash icon is inside a button with @click.stop
-    // Find all buttons and look for the one that's not the main item button
-    const buttons = wrapper.findAll('button')
-    // The session item is itself a <button> (the main item)
-    // The trash icon is also wrapped in a <Trash2> component
-    // lucide-vue-next renders an inline SVG within the button
-    expect(buttons.length).toBeGreaterThanOrEqual(1)
-  })
+    });
+    await wrapper.find('[data-testid="session-select-button"]').trigger('click');
+    expect(wrapper.emitted('select')).toHaveLength(1);
+    expect(wrapper.emitted('select')![0]).toEqual(['s1']);
+  });
 
-  it('does not emit select when delete button clicked', async () => {
-    // The trash icon has @click.stop which prevents bubbling to the parent button
-    // We can test the parent element structure
+  it('emits delete without emitting select on delete button click', async () => {
     const wrapper = await mountSuspended(SessionItem, {
       props: { session },
-    })
-    const buttons = wrapper.findAll('button')
-    expect(buttons.length).toBeGreaterThanOrEqual(1)
-  })
+    });
+    await wrapper.find('[data-testid="session-delete-button"]').trigger('click');
+    expect(wrapper.emitted('delete')).toHaveLength(1);
+    expect(wrapper.emitted('delete')![0]).toEqual(['s1']);
+    expect(wrapper.emitted('select')).toBeUndefined();
+  });
 
-  it('applies active styling when active prop is true', async () => {
+  it('applies active styling on the root container when active is true', async () => {
     const wrapper = await mountSuspended(SessionItem, {
       props: { session, active: true },
-    })
-    const button = wrapper.find('button')
-    expect(button.classes()).toContain('bg-accent')
-  })
-})
+    });
+    const root = wrapper.find('[data-testid="session-item"]');
+    expect(root.classes()).toContain('bg-accent');
+    expect(root.classes()).toContain('border-ring');
+  });
+
+  it('applies inactive styling on the root container when active is false', async () => {
+    const wrapper = await mountSuspended(SessionItem, {
+      props: { session, active: false },
+    });
+    const root = wrapper.find('[data-testid="session-item"]');
+    expect(root.classes()).toContain('bg-card');
+    expect(root.classes()).toContain('border-border');
+  });
+
+  it('renders TRABAJANDO with status message while thinking', async () => {
+    const wrapper = await mountSuspended(SessionItem, {
+      props: {
+        session: {
+          ...session,
+          runState: 'thinking',
+          statusMessage: 'Leyendo archivos del proyecto',
+        },
+      },
+    });
+    expect(wrapper.text()).toContain('TRABAJANDO');
+    expect(wrapper.text()).toContain('Leyendo archivos del proyecto');
+    const dot = wrapper.find('[data-testid="session-live-dot"]');
+    expect(dot.classes()).toContain('bg-primary');
+    expect(dot.classes()).toContain('animate-pulse');
+    expect(dot.classes()).toContain('h-1.5');
+    expect(dot.classes()).toContain('w-1.5');
+  });
+
+  it('renders TRABAJANDO while tool-calling', async () => {
+    const wrapper = await mountSuspended(SessionItem, {
+      props: {
+        session: {
+          ...session,
+          runState: 'tool-calling',
+          statusMessage: 'Ejecutando búsqueda',
+        },
+      },
+    });
+    expect(wrapper.text()).toContain('TRABAJANDO');
+    expect(wrapper.text()).toContain('Ejecutando búsqueda');
+  });
+
+  it('renders APROBACIÓN when awaiting approval', async () => {
+    const wrapper = await mountSuspended(SessionItem, {
+      props: {
+        session: { ...session, runState: 'awaiting-approval' },
+      },
+    });
+    expect(wrapper.text()).toContain('APROBACIÓN');
+    const dot = wrapper.find('[data-testid="session-live-dot"]');
+    expect(dot.classes()).toContain('bg-amber-600');
+    expect(dot.classes()).toContain('animate-pulse');
+  });
+
+  it('renders APROBACIÓN when there are pending approvals', async () => {
+    const wrapper = await mountSuspended(SessionItem, {
+      props: {
+        session: { ...session, runState: 'idle', pendingApprovalsCount: 2 },
+      },
+    });
+    expect(wrapper.text()).toContain('APROBACIÓN');
+  });
+
+  it('renders ERROR when runState is error', async () => {
+    const wrapper = await mountSuspended(SessionItem, {
+      props: {
+        session: { ...session, runState: 'error' },
+      },
+    });
+    expect(wrapper.text()).toContain('ERROR');
+    const dot = wrapper.find('[data-testid="session-live-dot"]');
+    expect(dot.classes()).toContain('bg-destructive');
+  });
+
+  it('does not render live status when idle without pending approvals', async () => {
+    const wrapper = await mountSuspended(SessionItem, {
+      props: {
+        session: { ...session, runState: 'idle', pendingApprovalsCount: 0 },
+      },
+    });
+    expect(wrapper.find('[data-testid="session-live-status"]').exists()).toBe(false);
+  });
+});

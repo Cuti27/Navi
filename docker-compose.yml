@@ -7,23 +7,77 @@ services:
     restart: unless-stopped
     ports:
       - "3000:3000"
+      - "3002:3002"
     volumes:
       - navi-data:/app/data
+      - navi-workspaces:/app/workspaces
     environment:
       - AI_PROVIDER=${AI_PROVIDER:-opencode}
       - AI_PROVIDER_API_URL=${AI_PROVIDER_API_URL:-https://opencode.ai/zen/go/v1}
       - AI_PROVIDER_API_KEY=${AI_PROVIDER_API_KEY}
-      - AI_MODEL=${AI_MODEL:-deepseek-v4-flash}
+      - AI_MODEL=${AI_MODEL:-deepseek-v4.1-flash}
       - MASTER_TOKEN=${MASTER_TOKEN}
       - AI_SYSTEM_PROMPT=${AI_SYSTEM_PROMPT:-}
       - LOG_LEVEL=${LOG_LEVEL:-info}
       - COMPACTION_THRESHOLD=${COMPACTION_THRESHOLD:-30}
       - CORS_ORIGINS=${CORS_ORIGINS}
       - EXA_API_KEY=${EXA_API_KEY:-}
-      - PORTAINER_MCP_URL=http://portainer-mcp:3000/mcp
-      - PORTAINER_MCP_TOKEN=${PORTAINER_MCP_TOKEN}
+      - OPENCODE_SESSION_ID=${OPENCODE_SESSION_ID:-}
+      - OPENCODE_USER_AGENT=${OPENCODE_USER_AGENT:-navi-core/0.1.0}
+      - OPENCODE_CLIENT=${OPENCODE_CLIENT:-navi-core}
+      - TITLE_MODEL=${TITLE_MODEL:-}
+      - TITLE_MAX_WORDS=${TITLE_MAX_WORDS:-6}
+      - MAX_TOOL_STEPS=${MAX_TOOL_STEPS:-12}
+      - STREAM_INACTIVITY_MS=${STREAM_INACTIVITY_MS:-120000}
+      - PREVIEW_ALLOW_CDNS=${PREVIEW_ALLOW_CDNS:-true}
+      - CODER_AI_PROVIDER=${CODER_AI_PROVIDER:-}
+      - CODER_AI_MODEL=${CODER_AI_MODEL:-}
+      - CODER_AI_PROVIDER_API_URL=${CODER_AI_PROVIDER_API_URL:-}
+      - CODER_AI_PROVIDER_API_KEY=${CODER_AI_PROVIDER_API_KEY:-}
+      - FALLBACK_AI_PROVIDER=${FALLBACK_AI_PROVIDER:-}
+      - FALLBACK_AI_MODEL=${FALLBACK_AI_MODEL:-}
+      - FALLBACK_AI_PROVIDER_API_URL=${FALLBACK_AI_PROVIDER_API_URL:-}
+      - FALLBACK_AI_PROVIDER_API_KEY=${FALLBACK_AI_PROVIDER_API_KEY:-}
+      - GOOGLE_GENERATIVE_AI_API_KEY=${GOOGLE_GENERATIVE_AI_API_KEY:-}
+      - ISOPULSE_MCP_URL=${ISOPULSE_MCP_URL:-}
+      - ISOPULSE_MCP_TOKEN=${ISOPULSE_MCP_TOKEN:-}
+      - DOKPLOY_MCP_URL=${DOKPLOY_MCP_URL:-}
+      - DOKPLOY_MCP_TOKEN=${DOKPLOY_MCP_TOKEN:-}
+      - WORKSPACES_DIR=/app/workspaces
+      - PREVIEW_ENABLED=${PREVIEW_ENABLED:-true}
+      - PREVIEW_PORT=3002
+      - PREVIEW_PUBLIC_URL=${PREVIEW_PUBLIC_URL:-http://localhost:3002}
+      - PREVIEW_SIGNING_SECRET=${PREVIEW_SIGNING_SECRET:-}
+      - PREVIEW_TOKEN_TTL_SECONDS=${PREVIEW_TOKEN_TTL_SECONDS:-86400}
+      - VISION_AI_PROVIDER=${VISION_AI_PROVIDER:-}
+      - VISION_AI_MODEL=${VISION_AI_MODEL:-}
+      - VISION_AI_PROVIDER_API_URL=${VISION_AI_PROVIDER_API_URL:-}
+      - VISION_AI_PROVIDER_API_KEY=${VISION_AI_PROVIDER_API_KEY:-}
+      - STT_PROVIDER=${STT_PROVIDER:-auto}
+      - GROQ_API_KEY=${GROQ_API_KEY:-}
+      - STT_API_URL=${STT_API_URL:-}
+      - STT_API_KEY=${STT_API_KEY:-}
+      - STT_MODEL=${STT_MODEL:-}
+      - STT_LANGUAGE=${STT_LANGUAGE:-es}
+      - NTFY_URL=${NTFY_URL:-}
+      - NTFY_TOPIC=${NTFY_TOPIC:-}
+      - NTFY_TOKEN=${NTFY_TOKEN:-}
       - ARR_MCP_URL=http://arr-mcp:3000/mcp
       - ARR_MCP_TOKEN=${ARR_MCP_TOKEN}
+    security_opt:
+      - no-new-privileges:true
+    deploy:
+      resources:
+        limits:
+          cpus: "1.5"
+          memory: 1536M
+      # Optional Docker Swarm placement constraint, e.g. node.hostname == <worker>
+      # placement:
+      #   constraints:
+      #     - "node.hostname == <worker>"
+    networks:
+      - default
+      - dokploy_network
 
   frontend:
     image: ghcr.io/${GITHUB_USER:-cuti27}/navi/navi-frontend:latest
@@ -35,18 +89,9 @@ services:
       - "3001:3000"
     environment:
       - NUXT_PUBLIC_API_BASE=${NUXT_PUBLIC_API_BASE:-http://navi-core:3000/api/v1}
-
-  portainer-mcp:
-    image: ghcr.io/cuti27/mcp-portainer-lite:latest
-    restart: unless-stopped
-    environment:
-      - PORTAINER_URL=${PORTAINER_URL}
-      - PORTAINER_API_KEY=${PORTAINER_API_KEY}
-      - PORTAINER_ENDPOINT_ID=${PORTAINER_ENDPOINT_ID:-1}
-      - PORTAINER_ALLOW_HTTP=${PORTAINER_ALLOW_HTTP:-false}
-      - ALLOW_MUTATIONS=${ALLOW_MUTATIONS:-false}
-      - MCP_AUTH_TOKEN=${PORTAINER_MCP_TOKEN}
-      - LOG_LEVEL=${LOG_LEVEL:-info}
+    networks:
+      - default
+      - dokploy_network
 
   arr-mcp:
     image: ghcr.io/cuti27/mcp-arr-lite:latest
@@ -61,16 +106,58 @@ services:
       - PORT=3000
       - HOST=0.0.0.0
       - LOG_LEVEL=${LOG_LEVEL:-info}
+    security_opt:
+      - no-new-privileges:true
+    deploy:
+      resources:
+        limits:
+          cpus: "0.5"
+          memory: 256M
     networks:
       - default
-      - jellyfin_default
+      - dokploy_network
+
+  # Servicio opcional de Dokploy MCP (solo se activa con: docker compose --profile dokploy ...).
+  # IMPORTANTE: no existe una imagen HTTP pública oficial confirmada de `@dokploy/mcp`.
+  # Este bloque NO inventa una imagen ni un tag: define DOKPLOY_MCP_IMAGE con tu propia
+  # imagen/wrapper HTTP (por ejemplo, un adaptador MCP Streamable HTTP sobre `@dokploy/mcp`)
+  # antes de activar el perfil. Sin DOKPLOY_MCP_IMAGE, el perfil falla al validar.
+  # El wrapper debe hablar MCP por HTTP en :3000/mcp y respetar las variables de abajo.
+  dokploy-mcp:
+    profiles: ["dokploy"]
+    image: ${DOKPLOY_MCP_IMAGE:-}
+    restart: unless-stopped
+    environment:
+      - DOKPLOY_URL=${DOKPLOY_URL:-}
+      - DOKPLOY_API_KEY=${DOKPLOY_API_KEY:-}
+      - DOKPLOY_TOOL_PRESET=${DOKPLOY_TOOL_PRESET:-minimal}
+      - MCP_TRANSPORT=http
+      - MCP_AUTH_TOKEN=${DOKPLOY_MCP_TOKEN:-}
+      - PORT=3000
+      - HOST=0.0.0.0
+      - LOG_LEVEL=${LOG_LEVEL:-info}
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 64
+    deploy:
+      resources:
+        limits:
+          cpus: "0.5"
+          memory: 256M
+          # Duplicado de pids_limit por una validación de Compose v2 que exige
+          # el mismo valor en ambos campos cuando se combina con deploy.resources.limits.
+          pids: 64
+    networks:
+      - default
+      - dokploy_network
 
 networks:
   default:
     name: ${NAVI_NETWORK:-navi_default}
-  jellyfin_default:
-    name: ${JELLYFIN_NETWORK:-jellyfin_default}
+  dokploy_network:
+    name: ${DOKPLOY_NETWORK:-dokploy-network}
     external: true
 
 volumes:
   navi-data:
+  navi-workspaces:

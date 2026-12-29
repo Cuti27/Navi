@@ -1,40 +1,40 @@
 <script setup lang="ts">
-import { format, isToday, isYesterday } from 'date-fns'
-import { es } from 'date-fns/locale'
-import type { Session } from '~/lib/types'
-import SessionItem from './SessionItem.vue'
+import { format, isToday, isYesterday } from 'date-fns';
+import { es } from 'date-fns/locale';
+import type { Session } from '~/lib/types';
+import SessionItem from './SessionItem.vue';
 
 const props = defineProps<{
-  sessions: Session[]
-  activeId?: string
-}>()
+  sessions: Session[];
+  activeId?: string;
+}>();
 
 const emit = defineEmits<{
-  select: [id: string]
-  delete: [id: string]
-}>()
+  select: [id: string];
+  delete: [id: string];
+}>();
 
 interface Group {
-  label: string
-  sessions: Session[]
+  label: string;
+  sessions: Session[];
 }
 
 const grouped = computed<Group[]>(() => {
-  const map = new Map<string, Session[]>()
+  const map = new Map<string, Session[]>();
   for (const session of [...props.sessions].sort(
-    (a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime()
+    (a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime(),
   )) {
-    const date = new Date(session.updatedAt)
-    let label: string
-    if (isToday(date)) label = 'Hoy'
-    else if (isYesterday(date)) label = 'Ayer'
-    else label = format(date, 'MMMM yyyy', { locale: es })
+    const date = new Date(session.updatedAt);
+    let label: string;
+    if (isToday(date)) label = 'Hoy';
+    else if (isYesterday(date)) label = 'Ayer';
+    else label = format(date, 'MMMM yyyy', { locale: es });
 
-    if (!map.has(label)) map.set(label, [])
-    map.get(label)!.push(session)
+    if (!map.has(label)) map.set(label, []);
+    map.get(label)!.push(session);
   }
-  return Array.from(map.entries()).map(([label, sessions]) => ({ label, sessions }))
-})
+  return Array.from(map.entries()).map(([label, sessions]) => ({ label, sessions }));
+});
 </script>
 
 <template>

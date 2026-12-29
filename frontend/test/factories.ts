@@ -1,4 +1,4 @@
-import type { Session, Message, PendingApproval, UIMessage } from '~/lib/types'
+import type { Session, Message, PendingApproval, UIMessage } from '~/lib/types';
 
 export function buildSession(overrides: Partial<Session> = {}): Session {
   return {
@@ -8,7 +8,7 @@ export function buildSession(overrides: Partial<Session> = {}): Session {
     createdAt: new Date().toISOString(),
     updatedAt: new Date().toISOString(),
     ...overrides,
-  }
+  };
 }
 
 export function buildMessage(overrides: Partial<Message> = {}): Message {
@@ -19,7 +19,7 @@ export function buildMessage(overrides: Partial<Message> = {}): Message {
     content: 'Hello',
     createdAt: new Date().toISOString(),
     ...overrides,
-  }
+  };
 }
 
 export function buildPendingApproval(overrides: Partial<PendingApproval> = {}): PendingApproval {
@@ -32,7 +32,7 @@ export function buildPendingApproval(overrides: Partial<PendingApproval> = {}): 
     status: 'pending',
     createdAt: new Date().toISOString(),
     ...overrides,
-  }
+  };
 }
 
 export function buildUiMessage(overrides: Partial<UIMessage> = {}): UIMessage {
@@ -41,21 +41,19 @@ export function buildUiMessage(overrides: Partial<UIMessage> = {}): UIMessage {
     role: 'user',
     content: 'Hello',
     ...overrides,
-  }
+  };
 }
 
-export function createSseResponse(
-  chunks: Array<{ event?: string; data: string }>,
-): Response {
-  const encoder = new TextEncoder()
-  let body = ''
+export function createSseResponse(chunks: Array<{ event?: string; data: string }>): Response {
+  const encoder = new TextEncoder();
+  let body = '';
   for (const chunk of chunks) {
     if (chunk.event) {
-      body += `event: ${chunk.event}\n`
+      body += `event: ${chunk.event}\n`;
     }
-    body += `data: ${chunk.data}\n\n`
+    body += `data: ${chunk.data}\n\n`;
   }
   return new Response(encoder.encode(body), {
     headers: { 'Content-Type': 'text/event-stream' },
-  })
+  });
 }

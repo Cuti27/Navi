@@ -1,4 +1,4 @@
-import { defineVitestConfig } from '@nuxt/test-utils/config'
+import { defineVitestConfig } from '@nuxt/test-utils/config';
 
 export default defineVitestConfig({
   test: {
@@ -8,12 +8,8 @@ export default defineVitestConfig({
     setupFiles: ['./test/setup.ts'],
     coverage: {
       provider: 'v8',
-      include: [
-        'composables/**',
-        'stores/**',
-        'lib/**',
-      ],
+      include: ['composables/**', 'stores/**', 'lib/**'],
       exclude: ['components/ui/**'],
     },
   },
-})
+});

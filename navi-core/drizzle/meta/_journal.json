@@ -29,6 +29,13 @@
       "when": 1787494603818,
       "tag": "0003_early_harrier",
       "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "6",
+      "when": 1798548856973,
+      "tag": "0004_natural_ego",
+      "breakpoints": true
     }
   ]
 }

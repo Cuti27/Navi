@@ -48,24 +48,29 @@ pnpm --filter frontend test:coverage
 pnpm --filter frontend test:e2e
 ```
 
+Shared monorepo quality commands (run from the root): `pnpm lint`, `pnpm lint:fix`, `pnpm format`, `pnpm format:check`, `pnpm check:all`, `pnpm knip`, `pnpm jscpd`, and `pnpm verify:all`.
+
 ## Folder structure
 
 ```
 frontend/
 ├── assets/css/          # Tailwind + global styles
 ├── components/          # Vue components
+│   ├── PwaInstallPrompt.vue # Install banner
 │   ├── chat/            # Chat view components
-│   ├── navi/            # Avatar / NaviFace
+│   ├── navi/            # Avatar / NaviFace / NaviFaceV2 / NaviFaceV3
 │   ├── session/         # Session list and cards
 │   └── ui/              # shadcn-nuxt components
-├── composables/         # Reusable composables (useNaviApi, useSseChat, ...)
+├── composables/         # Reusable composables (useNaviApi, useSseChat, useVoiceInput, ...)
 ├── layouts/             # Nuxt layouts (default, auth)
-├── lib/                 # Utilities (cn, secureStorage, ...)
+├── lib/                 # Utilities (cn, audio, idbStorage, secureStorage, types, ...)
 ├── middleware/          # Nuxt middleware (auth.global.ts)
 ├── pages/               # Application routes
-│   ├── index.vue        # Session list
+│   ├── index.vue        # Session list + Prototipos/Estado links + live badges
 │   ├── login.vue        # Authentication screen
 │   ├── playground.vue   # Test area
+│   ├── prototypes.vue   # Mobile-friendly prototypes page (v2)
+│   ├── status.vue       # Providers, STT, ntfy, MCPs and tool toggles
 │   └── chat/[id].vue    # Conversation view
 ├── plugins/             # Nuxt plugins
 ├── public/              # Static files
@@ -78,12 +83,12 @@ frontend/
 
 The frontend reads the API base URL from the public Nuxt variable:
 
-| Variable | Description | Default |
-|---|---|---|
-| `NUXT_PUBLIC_API_BASE` | Base URL of `navi-core` | `http://localhost:3000/api/v1` |
-| `GITHUB_USER` | GitHub username for Docker image namespace (only relevant when building with docker-compose) | `cuti27` |
+| Variable               | Description                                                                                  | Default                        |
+| ---------------------- | -------------------------------------------------------------------------------------------- | ------------------------------ |
+| `NUXT_PUBLIC_API_BASE` | Base URL of `navi-core`                                                                      | `http://localhost:3000/api/v1` |
+| `GITHUB_USER`          | GitHub username for Docker image namespace (only relevant when building with docker-compose) | `cuti27`                       |
 
-No language model keys need to be configured in the frontend; all credentials live in the backend.
+No language model keys need to be configured in the frontend; all credentials live in the backend. Prototype previews are served by `navi-core` on its separate preview origin (`PREVIEW_PUBLIC_URL`, default `http://localhost:3002`), not by the frontend.
 
 ## Authentication
 
@@ -91,11 +96,36 @@ No language model keys need to be configured in the frontend; all credentials li
 - The `stores/auth.ts` store manages the master token and persists it via `secureStorage` (`lib/secureStorage.ts`), compatible with Tauri.
 - The login screen asks for the `MASTER_TOKEN` configured in `navi-core`.
 
+## Chat, background runs and status
+
+- **Background runs:** leaving a chat only detaches the local SSE reader; the backend keeps running. Reopening a session with an active run attaches to `GET /api/v1/sessions/:id/stream` and restores the streamed text, files, pending approvals and status message.
+- **Global status on Home:** `pages/index.vue` subscribes to `GET /api/v1/sessions/events` and updates each session card through `components/session/SessionItem.vue`, showing live `TRABAJANDO` (`thinking`/`tool-calling`), `APROBACIÓN` (`awaiting-approval` or pending approvals) and `ERROR` indicators plus the current status message.
+- **Stop:** the composer exposes an explicit Stop button that calls `POST /api/v1/chat/:sessionId/cancel` (`useSseChat().stopGeneration`).
+- **Images:** `components/chat/ChatInput.vue` accepts up to 5 images via picker, paste or drag-and-drop, compresses them in `lib/image.ts` to at most 1600 px (JPEG, preserving animated GIFs), uploads them with `POST /api/v1/files` and sends `attachmentIds` to `POST /api/v1/chat`. `components/chat/MessageImage.vue` renders persisted file parts after reload.
+- **Voice:** `useVoiceInput` records with `MediaRecorder`; when `/providers/status` reports `stt.acceptsRawAudio` (Groq or OpenAI-compatible) the raw blob is uploaded; otherwise it is converted to 16 kHz WAV in `lib/audio.ts` (with raw fallback for iOS Safari) before `POST /api/v1/chat/transcribe`.
+- **ntfy on finish:** when `ntfy.enabled` is true, the chat status bar shows the _Avísame_ toggle (`POST /api/v1/chat/:sessionId/notify-on-finish`) so Navi notifies when the run finishes or needs approval.
+- **Status page:** `/status` (linked from Home) renders providers (`assistant`, `coder`, `vision` inherited/custom, `fallback`), STT (`ACTIVO`/`DESHABILITADO`, model, `AUDIO RAW` badge), `ntfy` (enabled, base URL, topic, "Solo bajo petición explícita"), MCP servers with status dots and per-tool enable/disable switches (`PATCH /api/v1/mcp/tools/:name` with optimistic updates and rollback on error).
+
+## Prototypes page
+
+The `/prototypes` page (linked from the home header) provides a mobile-friendly view of the prototype sandbox:
+
+- Lists prototypes with title, description, file count, dates and a `PROTEGIDO` badge via `GET /api/v1/prototypes`.
+- Opens an authenticated preview by requesting a fresh signed URL with `POST /api/v1/prototypes/:slug/preview-token` and opening it in a new tab (`window.open(..., '_blank')` with `opener = null`), with a visible direct link using `target="_blank"` as fallback when mobile browsers (notably iOS Safari/PWA) block popups.
+- Downloads the prototype as a ZIP (`GET /api/v1/prototypes/:slug/download`) and edits it with Navi (`Editar con Navi` creates a session and navigates to `/chat/<id>?draft=...`).
+- Sets or clears an optional PIN (4–32 characters without spaces) inline via `PUT/DELETE /api/v1/prototypes/:slug/pin`, updating the `PROTEGIDO` badge.
+- Promotes a prototype to `projects/<slug>` (`POST /api/v1/prototypes/:slug/promote`) and deletes it (`DELETE /api/v1/prototypes/:slug`) behind confirmation dialogs.
+- Uses `useNaviApi()` methods `getPrototypes`, `createPrototypePreviewToken`, `prototypePin` helpers (`setPrototypePin`, `clearPrototypePin`), `downloadPrototypeZip`, `promotePrototype`, and `deletePrototype`.
+- Layout follows the Precision CAD / VaultTrack aesthetic with the Navi palette and avoids horizontal overflow on narrow viewports (`390x844` covered by Playwright).
+
+Preview HTML is untrusted content and remains isolated on the preview origin; the frontend only links to signed preview URLs.
+
 ## Tests
 
 - **Vitest + @nuxt/test-utils**: mounts components with `mountSuspended` and uses active Pinia for stores.
 - **MSW**: reusable HTTP mocks in `test/mock-server/handlers.ts`.
 - **Playwright**: E2E tests in `test/e2e/`; the config automatically starts the dev server.
+- **Current suite**: **29 Vitest files, 222 tests** (stores, composables, components, pages including `prototypes` and `status`, and lib utilities) plus **4 Playwright specs with 16 tests** (`login`, `chat`, `playground`, `prototypes`).
 
 Run all frontend tests with:
 
@@ -120,15 +150,18 @@ The frontend is packaged as a PWA via `@vite-pwa/nuxt`:
 ### Installation by platform
 
 **iOS (Safari)**
+
 1. Open the app in Safari.
 2. Tap the Share button.
 3. Select "Add to Home Screen".
 
 **Android (Chrome)**
+
 1. Open the app in Chrome.
 2. Tap "Add to Home Screen" in the banner or menu.
 
 **Desktop (Chrome/Edge)**
+
 1. Open the app in the browser.
 2. Tap the install icon in the address bar.
 
@@ -144,3 +177,9 @@ The frontend is packaged as a PWA via `@vite-pwa/nuxt`:
 - Tailwind v4 is configured via `@theme` directives in `assets/css/tailwind.css`; `tailwind.config.ts` is a minimal stub for the shadcn CLI.
 - For joint development with the backend, use `pnpm dev` from the monorepo root.
 - The master token is stored in IndexedDB in the PWA/web and in the Tauri Store plugin when the app runs inside Tauri.
+- `frontend/Dockerfile` is a multi-stage image on **`node:24-alpine`** serving `.output` on port `3000` (mapped to `3001` in Compose).
+
+## Additional documentation
+
+- [`README.md`](../README.md) — Monorepo overview, deployment and cross-package commands.
+- [`AGENTS.md`](../AGENTS.md) — Architecture, commands, conventions, and gotchas.

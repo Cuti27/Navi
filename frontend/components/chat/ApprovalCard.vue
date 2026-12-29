@@ -1,20 +1,20 @@
 <script setup lang="ts">
-import { ChevronDown } from 'lucide-vue-next'
-import { Button } from '@/components/ui/button'
-import { Card, CardContent, CardFooter, CardHeader, CardTitle } from '@/components/ui/card'
-import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible'
-import type { ApprovalPayload } from '~/lib/types'
+import { ChevronDown } from 'lucide-vue-next';
+import { Button } from '@/components/ui/button';
+import { Card, CardContent, CardFooter, CardHeader, CardTitle } from '@/components/ui/card';
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible';
+import type { ApprovalPayload } from '~/lib/types';
 
 const props = defineProps<{
-  payload: ApprovalPayload
-}>()
+  payload: ApprovalPayload;
+}>();
 
 const emit = defineEmits<{
-  approve: []
-  deny: []
-}>()
+  approve: [];
+  deny: [];
+}>();
 
-const open = ref(false)
+const open = ref(false);
 </script>
 
 <template>
@@ -36,7 +36,9 @@ const open = ref(false)
           Detalles técnicos
         </CollapsibleTrigger>
         <CollapsibleContent>
-          <pre class="mt-2 p-2 rounded bg-muted text-xs font-mono overflow-x-auto">{{ JSON.stringify(payload.input, null, 2) }}</pre>
+          <pre class="mt-2 p-2 rounded bg-muted text-xs font-mono overflow-x-auto">{{
+            JSON.stringify(payload.input, null, 2)
+          }}</pre>
         </CollapsibleContent>
       </Collapsible>
     </CardContent>
@@ -48,9 +50,7 @@ const open = ref(false)
       >
         Cancelar Acción
       </Button>
-      <Button class="flex-1" @click="emit('approve')">
-        Autorizar
-      </Button>
+      <Button class="flex-1" @click="emit('approve')"> Autorizar </Button>
     </CardFooter>
   </Card>
 </template>

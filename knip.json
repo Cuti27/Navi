@@ -1,0 +1,62 @@
+{
+  "$schema": "./node_modules/knip/schema.json",
+  "workspaces": {
+    "navi-core": {
+      "entry": [
+        "src/index.ts",
+        "drizzle.config.ts",
+        "vitest.config.ts",
+        "src/**/__tests__/*.test.ts",
+        "src/test/**/*.ts"
+      ],
+      "project": ["src/**/*.ts", "*.ts"]
+    },
+    "frontend": {
+      "entry": [
+        "app.vue",
+        "pages/**/*.vue",
+        "layouts/**/*.vue",
+        "middleware/**/*.ts",
+        "plugins/**/*.ts",
+        "nuxt.config.ts",
+        "playwright.config.ts",
+        "vitest.config.ts",
+        "test/**/*.ts",
+        "**/__tests__/**/*.test.ts"
+      ],
+      "project": ["**/*.{ts,vue,mjs}", "*.ts", "*.mjs"],
+      "vitest": {
+        "config": []
+      }
+    }
+  },
+  "ignoreExportsUsedInFile": true,
+  "rules": {
+    "exports": "warn",
+    "types": "warn"
+  },
+  "ignore": [
+    "**/dist/**",
+    "**/.nuxt/**",
+    "**/.output/**",
+    "**/coverage/**",
+    "navi-core/data/**",
+    "navi-core/drizzle/**",
+    ".tmp/**",
+    ".playwright-mcp/**",
+    "frontend/components/ui/**",
+    "frontend/remend-test.mjs"
+  ],
+  "ignoreDependencies": [
+    "@nuxtjs/google-fonts",
+    "@vite-pwa/nuxt",
+    "shadcn-nuxt",
+    "tailwindcss",
+    "@tailwindcss/vite",
+    "postcss",
+    "oxlint-tsgolint",
+    "@ai-sdk/anthropic",
+    "zod",
+    "vue-router"
+  ]
+}

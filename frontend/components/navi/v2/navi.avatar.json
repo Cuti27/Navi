@@ -19,16 +19,8 @@
           "depth": 39.441015625,
           "roundness": 1
         },
-        "position": [
-          -41.622030771316126,
-          51.280507831485735,
-          44.27313904520738
-        ],
-        "rotation": [
-          0,
-          0,
-          0
-        ]
+        "position": [-41.622030771316126, 51.280507831485735, 44.27313904520738],
+        "rotation": [0, 0, 0]
       },
       {
         "surface": {
@@ -38,16 +30,8 @@
           "depth": 39.441015625,
           "roundness": 1
         },
-        "position": [
-          41,
-          51,
-          44
-        ],
-        "rotation": [
-          0,
-          0,
-          0
-        ]
+        "position": [41, 51, 44],
+        "rotation": [0, 0, 0]
       }
     ]
   },
@@ -664,12 +648,5 @@
       }
     }
   },
-  "animationOrder": [
-    "idle",
-    "thinking",
-    "tool-calling",
-    "awaiting-approval",
-    "error",
-    "compacting"
-  ]
+  "animationOrder": ["idle", "thinking", "tool-calling", "awaiting-approval", "error", "compacting"]
 }

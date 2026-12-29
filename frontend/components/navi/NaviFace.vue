@@ -1,8 +1,8 @@
 <script setup lang="ts">
-import { ref, watch, onBeforeUpdate } from 'vue'
-import './navi-animations.css'
-import { useRandomAnimation } from '~/composables/useRandomAnimation'
-import { useMouseTracking } from '~/composables/useMouseTracking'
+import { ref, watch, onBeforeUpdate } from 'vue';
+import './navi-animations.css';
+import { useRandomAnimation } from '~/composables/useRandomAnimation';
+import { useMouseTracking } from '~/composables/useMouseTracking';
 
 export type NaviFaceState =
   | 'idle'
@@ -10,139 +10,147 @@ export type NaviFaceState =
   | 'tool-calling'
   | 'awaiting-approval'
   | 'error'
-  | 'compacting'
+  | 'compacting';
 
 export interface NaviFaceColors {
-  bg?: string
-  ring?: string
-  core?: string
-  eyes?: string
-  accent?: string
-  error?: string
-  secondary?: string
-  success?: string
-  warning?: string
+  bg?: string;
+  ring?: string;
+  core?: string;
+  eyes?: string;
+  accent?: string;
+  error?: string;
+  secondary?: string;
+  success?: string;
+  warning?: string;
 }
 
 interface Props {
-  state?: NaviFaceState
-  colors?: NaviFaceColors
-  withBackground?: boolean
+  state?: NaviFaceState;
+  colors?: NaviFaceColors;
+  withBackground?: boolean;
 }
 
 const props = withDefaults(defineProps<Props>(), {
   state: 'idle',
   colors: () => ({}),
   withBackground: true,
-})
+});
 
-const { active: blinkActive } = useRandomAnimation(3, 7, 0.7)
-const isIdle = computed(() => props.state === 'idle')
-const { active: waveActive } = useRandomAnimation(10, 30, 2.5, computed(() => !isIdle.value))
+const { active: blinkActive } = useRandomAnimation(3, 7, 0.7);
+const isIdle = computed(() => props.state === 'idle');
+const { active: waveActive } = useRandomAnimation(
+  10,
+  30,
+  2.5,
+  computed(() => !isIdle.value),
+);
 
-const svgRef = ref<SVGElement | null>(null)
-const stubWrapperRef = ref<SVGGElement | null>(null)
-const orbitalNodesRef = ref<SVGGElement | null>(null)
-const ringRef = ref<SVGCircleElement | null>(null)
-const { trackingStyle } = useMouseTracking(svgRef)
+const svgRef = ref<SVGElement | null>(null);
+const stubWrapperRef = ref<SVGGElement | null>(null);
+const orbitalNodesRef = ref<SVGGElement | null>(null);
+const ringRef = ref<SVGCircleElement | null>(null);
+const { trackingStyle } = useMouseTracking(svgRef);
 
-const isAwaiting = computed(() => props.state === 'awaiting-approval')
-const isRaising = ref(false)
-const isRaised = ref(false)
+const isAwaiting = computed(() => props.state === 'awaiting-approval');
+const isRaising = ref(false);
+const isRaised = ref(false);
 
 function enterAwaiting() {
-  isRaising.value = true
+  isRaising.value = true;
   setTimeout(() => {
-    isRaising.value = false
-    isRaised.value = true
-  }, 700)
+    isRaising.value = false;
+    isRaised.value = true;
+  }, 700);
 }
 
 function leaveAwaiting() {
-  const wrapper = stubWrapperRef.value
+  const wrapper = stubWrapperRef.value;
   if (wrapper) {
-    const current = getComputedStyle(wrapper).transform
+    const current = getComputedStyle(wrapper).transform;
     if (current && current !== 'none') {
-      wrapper.style.transform = current
+      wrapper.style.transform = current;
     }
   }
 
-  isRaising.value = false
-  isRaised.value = false
+  isRaising.value = false;
+  isRaised.value = false;
 
   requestAnimationFrame(() => {
     if (wrapper) {
-      wrapper.style.transform = ''
+      wrapper.style.transform = '';
     }
-  })
+  });
 }
 
 watch(isAwaiting, (val) => {
   if (val) {
-    enterAwaiting()
+    enterAwaiting();
   } else {
-    leaveAwaiting()
+    leaveAwaiting();
   }
-})
+});
 
-const previousState = ref<NaviFaceState>(props.state)
+const previousState = ref<NaviFaceState>(props.state);
 
 function hasOrbitalAnimation(state: NaviFaceState) {
-  return state === 'thinking' || state === 'awaiting-approval' || state === 'compacting'
+  return state === 'thinking' || state === 'awaiting-approval' || state === 'compacting';
 }
 
 function hasRingRotation(state: NaviFaceState) {
-  return state === 'thinking' || state === 'tool-calling' || state === 'compacting'
+  return state === 'thinking' || state === 'tool-calling' || state === 'compacting';
 }
 
 function freezeElement(element: SVGElement | null) {
-  if (!element) return
-  const current = getComputedStyle(element).transform
+  if (!element) return;
+  const current = getComputedStyle(element).transform;
   if (current && current !== 'none') {
-    element.style.transform = current
+    element.style.transform = current;
   }
 }
 
 function releaseElement(element: SVGElement | null) {
-  if (!element) return
-  element.style.transform = ''
+  if (!element) return;
+  element.style.transform = '';
 }
 
 function freezeOrbitalNodes() {
-  freezeElement(orbitalNodesRef.value)
+  freezeElement(orbitalNodesRef.value);
 }
 
 function releaseOrbitalNodes() {
-  releaseElement(orbitalNodesRef.value)
+  releaseElement(orbitalNodesRef.value);
 }
 
 function freezeRing() {
-  freezeElement(ringRef.value)
+  freezeElement(ringRef.value);
 }
 
 function releaseRing() {
-  releaseElement(ringRef.value)
+  releaseElement(ringRef.value);
 }
 
 onBeforeUpdate(() => {
-  const nextState = props.state
+  const nextState = props.state;
   if (hasOrbitalAnimation(previousState.value) && !hasOrbitalAnimation(nextState)) {
-    freezeOrbitalNodes()
+    freezeOrbitalNodes();
   }
   if (hasRingRotation(previousState.value) && !hasRingRotation(nextState)) {
-    freezeRing()
+    freezeRing();
   }
-})
+});
 
-watch(() => props.state, (newState) => {
-  if (hasOrbitalAnimation(previousState.value) && !hasOrbitalAnimation(newState)) {
-    requestAnimationFrame(releaseOrbitalNodes)
-  }
-  if (hasRingRotation(previousState.value) && !hasRingRotation(newState)) {
-    requestAnimationFrame(releaseRing)
-  }
-  previousState.value = newState
-})
+watch(
+  () => props.state,
+  (newState) => {
+    if (hasOrbitalAnimation(previousState.value) && !hasOrbitalAnimation(newState)) {
+      requestAnimationFrame(releaseOrbitalNodes);
+    }
+    if (hasRingRotation(previousState.value) && !hasRingRotation(newState)) {
+      requestAnimationFrame(releaseRing);
+    }
+    previousState.value = newState;
+  },
+);
 
 const palette = computed(() => ({
   bg: props.colors.bg ?? 'transparent',
@@ -154,34 +162,34 @@ const palette = computed(() => ({
   secondary: props.colors.secondary ?? '#3b82f6',
   success: props.colors.success ?? '#4ade80',
   warning: props.colors.warning ?? '#f59e0b',
-}))
+}));
 
-const stateClass = computed(() => `is-${props.state}`)
+const stateClass = computed(() => `is-${props.state}`);
 
 const ringFill = computed(() => {
-  if (props.state === 'error') return palette.value.error
-  if (props.state === 'awaiting-approval') return palette.value.secondary
-  if (props.state === 'thinking' || props.state === 'tool-calling') return palette.value.success
-  if (props.state === 'compacting') return palette.value.warning
-  return palette.value.ring
-})
+  if (props.state === 'error') return palette.value.error;
+  if (props.state === 'awaiting-approval') return palette.value.secondary;
+  if (props.state === 'thinking' || props.state === 'tool-calling') return palette.value.success;
+  if (props.state === 'compacting') return palette.value.warning;
+  return palette.value.ring;
+});
 
 const nodeFill = computed(() => {
-  if (props.state === 'error') return palette.value.error
-  if (props.state === 'thinking') return palette.value.secondary
-  if (props.state === 'awaiting-approval') return palette.value.secondary
-  if (props.state === 'tool-calling') return palette.value.success
-  if (props.state === 'compacting') return palette.value.warning
-  return ringFill.value
-})
+  if (props.state === 'error') return palette.value.error;
+  if (props.state === 'thinking') return palette.value.secondary;
+  if (props.state === 'awaiting-approval') return palette.value.secondary;
+  if (props.state === 'tool-calling') return palette.value.success;
+  if (props.state === 'compacting') return palette.value.warning;
+  return ringFill.value;
+});
 
 const coreFill = computed(() => {
-  if (props.state === 'error') return palette.value.error
-  if (props.state === 'awaiting-approval') return palette.value.secondary
-  if (props.state === 'tool-calling') return palette.value.success
-  if (props.state === 'compacting') return palette.value.warning
-  return palette.value.core
-})
+  if (props.state === 'error') return palette.value.error;
+  if (props.state === 'awaiting-approval') return palette.value.secondary;
+  if (props.state === 'tool-calling') return palette.value.success;
+  if (props.state === 'compacting') return palette.value.warning;
+  return palette.value.core;
+});
 </script>
 
 <template>
@@ -193,13 +201,7 @@ const coreFill = computed(() => {
     role="img"
     aria-label="Navi agent avatar"
   >
-    <rect
-      v-if="withBackground"
-      class="navi-bg"
-      width="512"
-      height="640"
-      :fill="palette.bg"
-    />
+    <rect v-if="withBackground" class="navi-bg" width="512" height="640" :fill="palette.bg" />
 
     <!-- SYSTEM RING -->
     <circle
@@ -239,7 +241,15 @@ const coreFill = computed(() => {
     </g>
 
     <!-- STUBS -->
-    <rect class="navi-stub navi-stub--left" x="206" y="318" width="18" height="12" rx="6" :fill="coreFill" />
+    <rect
+      class="navi-stub navi-stub--left"
+      x="206"
+      y="318"
+      width="18"
+      height="12"
+      rx="6"
+      :fill="coreFill"
+    />
     <g
       ref="stubWrapperRef"
       class="navi-stub-wrapper navi-stub-wrapper--right"
@@ -250,7 +260,15 @@ const coreFill = computed(() => {
       }"
     >
       <g class="navi-stub-wave" :class="{ 'animate-wave-hold': isRaised }">
-        <rect class="navi-stub navi-stub--right" x="288" y="318" width="18" height="12" rx="6" :fill="coreFill" />
+        <rect
+          class="navi-stub navi-stub--right"
+          x="288"
+          y="318"
+          width="18"
+          height="12"
+          rx="6"
+          :fill="coreFill"
+        />
       </g>
     </g>
   </svg>
@@ -268,11 +286,15 @@ const coreFill = computed(() => {
 .navi-stub {
   transform-box: fill-box;
   transform-origin: center;
-  transition: stroke 0.3s ease, fill 0.3s ease;
+  transition:
+    stroke 0.3s ease,
+    fill 0.3s ease;
 }
 
 .navi-ring {
-  transition: transform 0.4s ease-out, stroke 0.3s ease;
+  transition:
+    transform 0.4s ease-out,
+    stroke 0.3s ease;
 }
 
 .navi-eye-track {
@@ -320,10 +342,18 @@ const coreFill = computed(() => {
 .is-thinking .navi-node {
   animation: navi-node-pulse 1.2s ease-in-out infinite;
 }
-.is-thinking .navi-node:nth-child(2) { animation-delay: 0s; }
-.is-thinking .navi-node:nth-child(3) { animation-delay: 0.3s; }
-.is-thinking .navi-node:nth-child(4) { animation-delay: 0.6s; }
-.is-thinking .navi-node:nth-child(5) { animation-delay: 0.9s; }
+.is-thinking .navi-node:nth-child(2) {
+  animation-delay: 0s;
+}
+.is-thinking .navi-node:nth-child(3) {
+  animation-delay: 0.3s;
+}
+.is-thinking .navi-node:nth-child(4) {
+  animation-delay: 0.6s;
+}
+.is-thinking .navi-node:nth-child(5) {
+  animation-delay: 0.9s;
+}
 .is-thinking .navi-orbital-nodes {
   animation: navi-nodes-orbit 16s ease-in-out infinite;
 }
@@ -379,5 +409,4 @@ const coreFill = computed(() => {
 .is-compacting .navi-orbital-nodes {
   animation: navi-nodes-orbit 12s ease-in-out infinite;
 }
-
 </style>

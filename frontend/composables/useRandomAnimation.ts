@@ -1,4 +1,4 @@
-import { ref, computed, onMounted, onUnmounted, watch, type Ref } from 'vue'
+import { ref, computed, onMounted, onUnmounted, watch, type Ref } from 'vue';
 
 /**
  * Toggles a reactive `active` ref for `duration` seconds at random intervals
@@ -17,43 +17,43 @@ export function useRandomAnimation(
   duration: number,
   disabled: Ref<boolean> | boolean = false,
 ) {
-  const active = ref(false)
-  let timer: ReturnType<typeof setTimeout> | null = null
-  let cleanup: ReturnType<typeof setTimeout> | null = null
+  const active = ref(false);
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  let cleanup: ReturnType<typeof setTimeout> | null = null;
 
-  const disabledRef = computed(() => (typeof disabled === 'boolean' ? disabled : disabled.value))
+  const disabledRef = computed(() => (typeof disabled === 'boolean' ? disabled : disabled.value));
 
   function getDelay() {
-    return (Math.random() * (max - min) + min) * 1000
+    return (Math.random() * (max - min) + min) * 1000;
   }
 
   function schedule() {
-    if (disabledRef.value) return
+    if (disabledRef.value) return;
     timer = setTimeout(() => {
-      active.value = true
+      active.value = true;
       cleanup = setTimeout(() => {
-        active.value = false
-        schedule()
-      }, duration * 1000)
-    }, getDelay())
+        active.value = false;
+        schedule();
+      }, duration * 1000);
+    }, getDelay());
   }
 
   function stop() {
-    if (timer !== null) clearTimeout(timer)
-    if (cleanup !== null) clearTimeout(cleanup)
-    active.value = false
+    if (timer !== null) clearTimeout(timer);
+    if (cleanup !== null) clearTimeout(cleanup);
+    active.value = false;
   }
 
-  onMounted(() => schedule())
-  onUnmounted(() => stop())
+  onMounted(() => schedule());
+  onUnmounted(() => stop());
 
   watch(disabledRef, (isDisabled) => {
     if (isDisabled) {
-      stop()
+      stop();
     } else {
-      schedule()
+      schedule();
     }
-  })
+  });
 
-  return { active }
+  return { active };
 }
