@@ -224,10 +224,14 @@ app.route(
   }),
 );
 
+// Disable overrideGlobalObjects so Node keeps its native Web Fetch Response;
+// otherwise `response instanceof Response` becomes false inside
+// @huggingface/transformers, skipping ONNX caching and failing Whisper loads.
 serve(
   {
     fetch: app.fetch,
     port: 3000,
+    overrideGlobalObjects: false,
   },
   (info) => {
     log.info(`Server is running on http://localhost:${info.port}`);
@@ -244,6 +248,7 @@ if (process.env.PREVIEW_ENABLED !== 'false') {
     {
       fetch: previewApp.fetch,
       port: previewPort,
+      overrideGlobalObjects: false,
     },
     (info) => {
       log.info(

@@ -1,3 +1,4 @@
+import { serve } from '@hono/node-server';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import {
   WhisperTranscriptionService,
@@ -435,5 +436,21 @@ describe('wavDurationSeconds', () => {
 
   it('rejects a non-WAV buffer', () => {
     expect(() => wavDurationSeconds(Buffer.alloc(44).fill(0))).toThrow('Firma RIFF no encontrada');
+  });
+});
+
+describe('Hono server Response global compatibility', () => {
+  it('preserves native globalThis.Response when overrideGlobalObjects is false', async () => {
+    const OriginalResponse = globalThis.Response;
+    const server = serve({
+      fetch: () => new OriginalResponse('ok'),
+      port: 0,
+      overrideGlobalObjects: false,
+    });
+    try {
+      expect(globalThis.Response).toBe(OriginalResponse);
+    } finally {
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
   });
 });
