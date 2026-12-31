@@ -1,10 +1,23 @@
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { PrototypeManager } from '../../../prototypes/prototype-manager.js';
 import { PreviewTokenService } from '../../../preview/preview-token.js';
+import type { SessionRepository } from '../../../db/repositories/session.repository.js';
 import { createPrototypeRoute } from '../prototype.route.js';
+
+function createMockSessionRepository(): SessionRepository {
+  return {
+    create: vi.fn(),
+    getById: vi.fn(),
+    list: vi.fn(),
+    update: vi.fn(),
+    incrementTokens: vi.fn(),
+    markRead: vi.fn(),
+    delete: vi.fn(),
+  };
+}
 
 describe('prototype REST routes', () => {
   let workspacesDir: string;
@@ -131,6 +144,68 @@ describe('prototype REST routes', () => {
 
     const missing = await app.request('/prototypes/missing/download');
     expect(missing.status).toBe(404);
+  });
+
+  it('POST /prototypes/:slug/session creates a canonical session and reuses it', async () => {
+    const sessionRepo = createMockSessionRepository();
+    vi.mocked(sessionRepo.create).mockResolvedValue({
+      id: 'created-session',
+      title: 'Prototipo: Demo',
+    } as never);
+    const route = createPrototypeRoute(manager, tokenService, { sessionRepository: sessionRepo });
+
+    const created = await route.request('/prototypes/demo-app/session', { method: 'POST' });
+    expect(created.status).toBe(200);
+    expect(await created.json()).toEqual({ sessionId: 'created-session', created: true });
+    expect(sessionRepo.create).toHaveBeenCalledWith({
+      id: expect.any(String),
+      title: 'Prototipo: Demo',
+    });
+    expect((await manager.get('demo-app')).sessionId).toBe('created-session');
+
+    vi.mocked(sessionRepo.getById).mockResolvedValue({ id: 'created-session' } as never);
+    const reused = await route.request('/prototypes/demo-app/session', { method: 'POST' });
+    expect(reused.status).toBe(200);
+    expect(await reused.json()).toEqual({ sessionId: 'created-session', created: false });
+    expect(sessionRepo.create).toHaveBeenCalledTimes(1);
+
+    vi.mocked(sessionRepo.getById).mockResolvedValue(undefined);
+    vi.mocked(sessionRepo.create).mockResolvedValue({ id: 'fresh-session' } as never);
+    const recreated = await route.request('/prototypes/demo-app/session', { method: 'POST' });
+    expect(recreated.status).toBe(200);
+    expect(await recreated.json()).toEqual({ sessionId: 'fresh-session', created: true });
+    expect((await manager.get('demo-app')).sessionId).toBe('fresh-session');
+  });
+
+  it('POST /prototypes/:slug/session handles missing prototypes and missing repository', async () => {
+    const sessionRepo = createMockSessionRepository();
+    const route = createPrototypeRoute(manager, tokenService, { sessionRepository: sessionRepo });
+    const missing = await route.request('/prototypes/missing/session', { method: 'POST' });
+    expect(missing.status).toBe(404);
+
+    const noRepo = await app.request('/prototypes/demo-app/session', { method: 'POST' });
+    expect(noRepo.status).toBe(503);
+  });
+
+  it('GET /prototypes/:slug/file returns content with size and media type', async () => {
+    const res = await app.request('/prototypes/demo-app/file?path=index.html');
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({
+      slug: 'demo-app',
+      path: 'index.html',
+      content: '<h1>Demo</h1>',
+      size: Buffer.byteLength('<h1>Demo</h1>', 'utf8'),
+      mediaType: 'text/html; charset=utf-8',
+    });
+
+    const missing = await app.request('/prototypes/demo-app/file?path=missing.html');
+    expect(missing.status).toBe(404);
+
+    const invalid = await app.request('/prototypes/demo-app/file?path=..%2Fescape.html');
+    expect(invalid.status).toBe(400);
+
+    const missingPath = await app.request('/prototypes/demo-app/file');
+    expect(missingPath.status).toBe(400);
   });
 
   it('DELETE /prototypes/:slug returns 204, 404 afterwards and 400 for invalid slugs', async () => {

@@ -209,4 +209,36 @@ describe('prototype agent tools', () => {
     expect(legacy).toMatchObject({ slug: 'legacy-app' });
     expect((legacy as { sessionId?: string }).sessionId).toBeUndefined();
   });
+
+  it('binds sessionId on first write_files without overwriting an existing session', async () => {
+    await tools.prototype_create.execute?.({ slug: 'legacy-write', title: 'Legacy Write' });
+    const scopedTools = createPrototypeTools(manager, tokenService, {
+      sessionId: 'session-write',
+    }) as Record<string, ExecutableTool>;
+
+    const written = await scopedTools.prototype_write_files.execute?.({
+      slug: 'legacy-write',
+      files: [{ path: 'index.html', content: '<h1>Hola</h1>' }],
+    });
+    expect(written).toMatchObject({ slug: 'legacy-write', sessionId: 'session-write' });
+    expect((await manager.get('legacy-write')).sessionId).toBe('session-write');
+
+    await scopedTools.prototype_write_files.execute?.({
+      slug: 'legacy-write',
+      files: [{ path: 'styles.css', content: 'body{}' }],
+    });
+    expect((await manager.get('legacy-write')).sessionId).toBe('session-write');
+
+    await manager.create({
+      slug: 'preset-session',
+      title: 'Preset',
+      sessionId: 'original-session',
+    });
+    const preserved = await scopedTools.prototype_write_files.execute?.({
+      slug: 'preset-session',
+      files: [{ path: 'index.html', content: 'ok' }],
+    });
+    expect(preserved).toMatchObject({ slug: 'preset-session', sessionId: 'original-session' });
+    expect((await manager.get('preset-session')).sessionId).toBe('original-session');
+  });
 });

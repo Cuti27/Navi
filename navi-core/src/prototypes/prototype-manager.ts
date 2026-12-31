@@ -406,6 +406,38 @@ export class PrototypeManager {
     return { ...metadata, fileCount: files.length, files, protected: Boolean(auth) };
   }
 
+  async setSessionId(slug: string, sessionId: string): Promise<PrototypeMetadata> {
+    this.assertSlug(slug);
+    const trimmed = typeof sessionId === 'string' ? sessionId.trim() : '';
+    if (!trimmed) {
+      throw new PrototypeError('invalid_input', 'El sessionId es obligatorio');
+    }
+    const { metadata, auth } = await this.loadPrototype(slug);
+    const nextMeta: PrototypeMetadata = {
+      ...metadata,
+      sessionId: trimmed,
+      updatedAt: new Date().toISOString(),
+    };
+    await this.writeMetadataFile(slug, nextMeta, auth);
+    return nextMeta;
+  }
+
+  async listFilesWithSizes(slug: string): Promise<Array<{ path: string; size: number }>> {
+    const { metadata, realPrototype } = await this.loadPrototype(slug);
+    const files = await this.listFilesRecursive(realPrototype);
+    const withSizes: Array<{ path: string; size: number }> = [];
+    for (const rel of files) {
+      const info = await stat(path.join(realPrototype, rel));
+      if (!info.isFile()) continue;
+      withSizes.push({ path: rel, size: info.size });
+    }
+    return withSizes.sort((a, b) => {
+      if (a.path === metadata.entryFile) return -1;
+      if (b.path === metadata.entryFile) return 1;
+      return a.path.localeCompare(b.path);
+    });
+  }
+
   async create(input: CreatePrototypeInput): Promise<PrototypeMetadata> {
     this.assertSlug(input.slug);
     if (typeof input.title !== 'string' || input.title.trim().length === 0) {

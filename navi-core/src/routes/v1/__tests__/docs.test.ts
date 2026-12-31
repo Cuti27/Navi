@@ -87,6 +87,8 @@ describe('Swagger docs', () => {
     expect(doc.paths['/prototypes/:slug/promote']).toBeDefined();
     expect(doc.paths['/prototypes/:slug/pin']).toBeDefined();
     expect(doc.paths['/prototypes/:slug/download']).toBeDefined();
+    expect(doc.paths['/prototypes/:slug/session']).toBeDefined();
+    expect(doc.paths['/prototypes/:slug/file']).toBeDefined();
     expect(doc.paths['/prototypes/:slug']).toBeDefined();
     expect(doc.paths['/chat/:sessionId/cancel']).toBeDefined();
     expect(doc.paths['/chat/:sessionId/notify-on-finish']).toBeDefined();

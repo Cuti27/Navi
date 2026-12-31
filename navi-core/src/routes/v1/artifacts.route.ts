@@ -13,6 +13,7 @@ export interface SessionPrototypeArtifact {
   previewExpiresAt: string;
   createdAt: string;
   updatedAt: string;
+  files?: Array<{ path: string; size: number }>;
 }
 
 export interface ArtifactsRouteOptions {
@@ -51,6 +52,14 @@ const SessionPrototypeArtifactSchema = z
     previewExpiresAt: z.string(),
     createdAt: z.string(),
     updatedAt: z.string(),
+    files: z
+      .array(
+        z.object({
+          path: z.string(),
+          size: z.number().int().nonnegative(),
+        }),
+      )
+      .optional(),
   })
   .openapi('SessionPrototypeArtifact');
 
