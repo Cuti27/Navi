@@ -10,28 +10,6 @@
     },
     "nodes": [
       {
-        "surface": {
-          "type": "sphere",
-          "width": 32.251,
-          "height": 36.475,
-          "depth": 44.493,
-          "roundness": 1
-        },
-        "position": [-46.954, 57.849, 49.944],
-        "rotation": [0, 0, 0]
-      },
-      {
-        "surface": {
-          "type": "sphere",
-          "width": 32.251,
-          "height": 36.475,
-          "depth": 44.493,
-          "roundness": 1
-        },
-        "position": [46.252, 57.533, 49.636],
-        "rotation": [0, 0, 0]
-      },
-      {
         "color": "#738f8a",
         "surface": {
           "type": "capsule",
@@ -40,8 +18,16 @@
           "depth": 24,
           "roundness": 1
         },
-        "position": [-78, 14, -16],
-        "rotation": [0, 0, 22]
+        "position": [
+          -78,
+          14,
+          -16
+        ],
+        "rotation": [
+          0,
+          0,
+          22
+        ]
       },
       {
         "color": "#738f8b",
@@ -52,8 +38,16 @@
           "depth": 24,
           "roundness": 1
         },
-        "position": [78, 14, -16],
-        "rotation": [0, 0, -22]
+        "position": [
+          78,
+          14,
+          -16
+        ],
+        "rotation": [
+          0,
+          0,
+          -22
+        ]
       }
     ]
   },
