@@ -25,7 +25,7 @@ COPY --from=build /app/navi-core/mcp.config.json ./
 COPY --from=deps /app/navi-core/node_modules ./node_modules
 COPY --from=deps /app/node_modules/.pnpm /app/node_modules/.pnpm
 
-RUN mkdir -p /app/data /app/data/memory /app/data/files /app/data/transformers /app/workspaces \
+RUN mkdir -p /app/data /app/data/memory /app/data/files /app/data/transformers /app/data/skills /app/workspaces \
   && chown -R navi:nodejs /app/data /app/workspaces
 
 RUN rm -rf /root/.cache /opt/yarn* /usr/local/lib/node_modules/npm
@@ -35,6 +35,7 @@ ENV DATABASE_URL=/app/data/navi.db
 ENV MEMORY_DIR=/app/data/memory
 ENV STT_CACHE_DIR=/app/data/transformers
 ENV FILES_DIR=/app/data/files
+ENV SKILLS_DIR=/app/data/skills
 ENV WORKSPACES_DIR=/app/workspaces
 ENV PREVIEW_PORT=3002
 
