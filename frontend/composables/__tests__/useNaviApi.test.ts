@@ -455,4 +455,297 @@ describe('useNaviApi', () => {
       'Error 404: Prototype not found',
     );
   });
+
+  const authHeaders = {
+    Authorization: 'Bearer test-token',
+    'Content-Type': 'application/json',
+  };
+
+  it('updateSession supports legacy string title and object modelOverride payloads', async () => {
+    const mockFetch = vi
+      .fn()
+      .mockResolvedValueOnce({ id: 's1', title: 'Nuevo' })
+      .mockResolvedValueOnce({ id: 's1', title: 'Nuevo', modelOverride: 'openai:gpt-4o' })
+      .mockResolvedValueOnce({ id: 's1', title: 'Nuevo', modelOverride: null });
+    vi.stubGlobal('$fetch', mockFetch);
+
+    const { useNaviApi } = await import('../useNaviApi');
+    const api = useNaviApi();
+    await api.updateSession('s1', 'Nuevo');
+    await api.updateSession('s1', { modelOverride: 'openai:gpt-4o' });
+    await api.updateSession('s1', { title: 'Nuevo', modelOverride: null });
+
+    expect(mockFetch).toHaveBeenNthCalledWith(1, '/sessions/s1', {
+      baseURL: apiBase,
+      method: 'PATCH',
+      body: { title: 'Nuevo' },
+      headers: authHeaders,
+    });
+    expect(mockFetch).toHaveBeenNthCalledWith(2, '/sessions/s1', {
+      baseURL: apiBase,
+      method: 'PATCH',
+      body: { modelOverride: 'openai:gpt-4o' },
+      headers: authHeaders,
+    });
+    expect(mockFetch).toHaveBeenNthCalledWith(3, '/sessions/s1', {
+      baseURL: apiBase,
+      method: 'PATCH',
+      body: { title: 'Nuevo', modelOverride: null },
+      headers: authHeaders,
+    });
+  });
+
+  it('getForYou and question/artifact/session inbox methods use exact routes', async () => {
+    const forYou = { approvals: [], questions: [], unreadSessions: [], counts: {} };
+    const questions = [{ id: 'q1' }];
+    const answer = { question: { id: 'q/1' }, formattedReply: 'ok', continued: true };
+    const dismissed = { question: { id: 'q1' } };
+    const marked = { sessionId: 's1', lastReadAt: '2026-01-01T00:00:00.000Z' };
+    const artifacts = { sessionId: 's1', files: [], prototypes: [] };
+    const mockFetch = vi
+      .fn()
+      .mockResolvedValueOnce(forYou)
+      .mockResolvedValueOnce(questions)
+      .mockResolvedValueOnce(questions)
+      .mockResolvedValueOnce(answer)
+      .mockResolvedValueOnce(dismissed)
+      .mockResolvedValueOnce(marked)
+      .mockResolvedValueOnce(artifacts);
+    vi.stubGlobal('$fetch', mockFetch);
+
+    const { useNaviApi } = await import('../useNaviApi');
+    const api = useNaviApi();
+    await expect(api.getForYou()).resolves.toEqual(forYou);
+    await expect(api.getSessionQuestions('s1')).resolves.toEqual(questions);
+    await expect(api.getSessionQuestions('s1', 'open')).resolves.toEqual(questions);
+    await expect(
+      api.answerQuestion('q/1', {
+        selectedOptionId: 'a',
+        answerText: 'detalle',
+        continueInBackground: true,
+      }),
+    ).resolves.toEqual(answer);
+    await expect(api.dismissQuestion('q1')).resolves.toEqual(dismissed);
+    await expect(api.markSessionRead('s1')).resolves.toEqual(marked);
+    await expect(api.getSessionArtifacts('s1')).resolves.toEqual(artifacts);
+
+    expect(mockFetch).toHaveBeenNthCalledWith(1, '/for-you', {
+      baseURL: apiBase,
+      headers: authHeaders,
+    });
+    expect(mockFetch).toHaveBeenNthCalledWith(2, '/sessions/s1/questions', {
+      baseURL: apiBase,
+      headers: authHeaders,
+    });
+    expect(mockFetch).toHaveBeenNthCalledWith(3, '/sessions/s1/questions', {
+      baseURL: apiBase,
+      headers: authHeaders,
+      query: { status: 'open' },
+    });
+    expect(mockFetch).toHaveBeenNthCalledWith(4, '/questions/q%2F1/answer', {
+      baseURL: apiBase,
+      method: 'POST',
+      body: { selectedOptionId: 'a', answerText: 'detalle', continueInBackground: true },
+      headers: authHeaders,
+    });
+    expect(mockFetch).toHaveBeenNthCalledWith(5, '/questions/q1/dismiss', {
+      baseURL: apiBase,
+      method: 'POST',
+      headers: authHeaders,
+    });
+    expect(mockFetch).toHaveBeenNthCalledWith(6, '/sessions/s1/mark-read', {
+      baseURL: apiBase,
+      method: 'POST',
+      headers: authHeaders,
+    });
+    expect(mockFetch).toHaveBeenNthCalledWith(7, '/sessions/s1/artifacts', {
+      baseURL: apiBase,
+      headers: authHeaders,
+    });
+  });
+
+  it('queue and redirect methods call the exact endpoints and payloads', async () => {
+    const item = { id: 'm1', message: 'hola', attachmentIds: [], enqueuedAt: 'now' };
+    const mockFetch = vi
+      .fn()
+      .mockResolvedValueOnce({ items: [item], count: 1 })
+      .mockResolvedValueOnce({ item, count: 1 })
+      .mockResolvedValueOnce({ item, count: 2 })
+      .mockResolvedValueOnce({ item })
+      .mockResolvedValueOnce({ cleared: 1 })
+      .mockResolvedValueOnce({ removed: true });
+    vi.stubGlobal('$fetch', mockFetch);
+
+    const { useNaviApi } = await import('../useNaviApi');
+    const api = useNaviApi();
+    await expect(api.getQueue('s1')).resolves.toEqual({ items: [item], count: 1 });
+    await expect(api.enqueueMessage('s1', 'hola')).resolves.toEqual({ item, count: 1 });
+    await expect(api.enqueueMessage('s1', 'hola', ['a1'])).resolves.toEqual({ item, count: 2 });
+    await expect(api.redirectRun('s1', 'nuevo')).resolves.toEqual({ item });
+    await expect(api.clearQueue('s1')).resolves.toEqual({ cleared: 1 });
+    await expect(api.removeQueuedMessage('s1', 'q/1')).resolves.toEqual({ removed: true });
+
+    expect(mockFetch).toHaveBeenNthCalledWith(1, '/chat/s1/queue', {
+      baseURL: apiBase,
+      headers: authHeaders,
+    });
+    expect(mockFetch).toHaveBeenNthCalledWith(2, '/chat/s1/queue', {
+      baseURL: apiBase,
+      method: 'POST',
+      body: { message: 'hola' },
+      headers: authHeaders,
+    });
+    expect(mockFetch).toHaveBeenNthCalledWith(3, '/chat/s1/queue', {
+      baseURL: apiBase,
+      method: 'POST',
+      body: { message: 'hola', attachmentIds: ['a1'] },
+      headers: authHeaders,
+    });
+    expect(mockFetch).toHaveBeenNthCalledWith(4, '/chat/s1/redirect', {
+      baseURL: apiBase,
+      method: 'POST',
+      body: { message: 'nuevo' },
+      headers: authHeaders,
+    });
+    expect(mockFetch).toHaveBeenNthCalledWith(5, '/chat/s1/queue', {
+      baseURL: apiBase,
+      method: 'DELETE',
+      headers: authHeaders,
+    });
+    expect(mockFetch).toHaveBeenNthCalledWith(6, '/chat/s1/queue/q%2F1', {
+      baseURL: apiBase,
+      method: 'DELETE',
+      headers: authHeaders,
+    });
+  });
+
+  it('searchGlobal and rewindSession call the exact endpoints and query params', async () => {
+    const result = { query: 'hola', sessions: [], messages: [] };
+    const rewind = {
+      session: { id: 's2', title: 'Rama' },
+      draftText: 'hola',
+      copiedCount: 1,
+      parentSessionId: 's1',
+      branchedFromMessageId: 'm1',
+    };
+    const mockFetch = vi
+      .fn()
+      .mockResolvedValueOnce(result)
+      .mockResolvedValueOnce(result)
+      .mockResolvedValueOnce(rewind);
+    vi.stubGlobal('$fetch', mockFetch);
+
+    const { useNaviApi } = await import('../useNaviApi');
+    const api = useNaviApi();
+    await expect(api.searchGlobal('hola')).resolves.toEqual(result);
+    await expect(api.searchGlobal('hola', { limit: 5, sessionId: 's1' })).resolves.toEqual(result);
+    await expect(api.rewindSession('s1', { messageId: 'm1', title: 'Rama' })).resolves.toEqual(
+      rewind,
+    );
+
+    expect(mockFetch).toHaveBeenNthCalledWith(1, '/search', {
+      baseURL: apiBase,
+      query: { q: 'hola' },
+      headers: authHeaders,
+    });
+    expect(mockFetch).toHaveBeenNthCalledWith(2, '/search', {
+      baseURL: apiBase,
+      query: { q: 'hola', limit: 5, sessionId: 's1' },
+      headers: authHeaders,
+    });
+    expect(mockFetch).toHaveBeenNthCalledWith(3, '/sessions/s1/rewind', {
+      baseURL: apiBase,
+      method: 'POST',
+      body: { messageId: 'm1', title: 'Rama' },
+      headers: authHeaders,
+    });
+  });
+
+  it('skills methods call the exact endpoints', async () => {
+    const skills = { skills: [{ slug: 'deploy' }], count: 1 };
+    const skill = { slug: 'deploy', content: '# Deploy' };
+    const mockFetch = vi
+      .fn()
+      .mockResolvedValueOnce(skills)
+      .mockResolvedValueOnce(skill)
+      .mockResolvedValueOnce(skills);
+    vi.stubGlobal('$fetch', mockFetch);
+
+    const { useNaviApi } = await import('../useNaviApi');
+    const api = useNaviApi();
+    await expect(api.getSkills()).resolves.toEqual(skills);
+    await expect(api.getSkill('deploy/app')).resolves.toEqual(skill);
+    await expect(api.reloadSkills()).resolves.toEqual(skills);
+
+    expect(mockFetch).toHaveBeenNthCalledWith(1, '/skills', {
+      baseURL: apiBase,
+      headers: authHeaders,
+    });
+    expect(mockFetch).toHaveBeenNthCalledWith(2, '/skills/deploy%2Fapp', {
+      baseURL: apiBase,
+      headers: authHeaders,
+    });
+    expect(mockFetch).toHaveBeenNthCalledWith(3, '/skills/reload', {
+      baseURL: apiBase,
+      method: 'POST',
+      headers: authHeaders,
+    });
+  });
+
+  it('schedule methods call the exact endpoints and payloads', async () => {
+    const task = { id: 'sched/1', title: 'Diaria' };
+    const createInput = {
+      title: 'Diaria',
+      prompt: 'Resumen',
+      scheduleKind: 'daily' as const,
+      rule: { hour: 9, minute: 0 },
+      timezone: 'Europe/Madrid',
+    };
+    const mockFetch = vi
+      .fn()
+      .mockResolvedValueOnce([task])
+      .mockResolvedValueOnce(task)
+      .mockResolvedValueOnce({ ...task, enabled: false })
+      .mockResolvedValueOnce(undefined)
+      .mockResolvedValueOnce(task);
+    vi.stubGlobal('$fetch', mockFetch);
+
+    const { useNaviApi } = await import('../useNaviApi');
+    const api = useNaviApi();
+    await expect(api.getSchedules()).resolves.toEqual([task]);
+    await expect(api.createSchedule(createInput)).resolves.toEqual(task);
+    await expect(api.updateSchedule('sched/1', { enabled: false })).resolves.toEqual({
+      ...task,
+      enabled: false,
+    });
+    await expect(api.deleteSchedule('sched/1')).resolves.toBeUndefined();
+    await expect(api.runScheduleNow('sched/1')).resolves.toEqual(task);
+
+    expect(mockFetch).toHaveBeenNthCalledWith(1, '/schedules', {
+      baseURL: apiBase,
+      headers: authHeaders,
+    });
+    expect(mockFetch).toHaveBeenNthCalledWith(2, '/schedules', {
+      baseURL: apiBase,
+      method: 'POST',
+      body: createInput,
+      headers: authHeaders,
+    });
+    expect(mockFetch).toHaveBeenNthCalledWith(3, '/schedules/sched%2F1', {
+      baseURL: apiBase,
+      method: 'PATCH',
+      body: { enabled: false },
+      headers: authHeaders,
+    });
+    expect(mockFetch).toHaveBeenNthCalledWith(4, '/schedules/sched%2F1', {
+      baseURL: apiBase,
+      method: 'DELETE',
+      headers: authHeaders,
+    });
+    expect(mockFetch).toHaveBeenNthCalledWith(5, '/schedules/sched%2F1/run-now', {
+      baseURL: apiBase,
+      method: 'POST',
+      headers: authHeaders,
+    });
+  });
 });
