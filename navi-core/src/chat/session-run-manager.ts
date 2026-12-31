@@ -4,6 +4,24 @@ export type SessionRunState = 'idle' | 'thinking' | 'tool-calling' | 'awaiting-a
 
 export type DoneReason = 'complete' | 'awaiting-approval' | 'error' | 'cancelled';
 
+export const MAX_QUEUED_MESSAGES = 10;
+
+export interface QueuedMessage {
+  id: string;
+  message: string;
+  attachmentIds: string[];
+  enqueuedAt: string;
+}
+
+export class QueueLimitError extends Error {
+  readonly status = 429;
+
+  constructor(message = 'La cola de mensajes está llena') {
+    super(message);
+    this.name = 'QueueLimitError';
+  }
+}
+
 export interface ActiveRunSnapshot {
   runId: string;
   sessionId: string;
@@ -22,6 +40,8 @@ export interface ActiveRunSnapshot {
     description: string;
     signature?: string;
   }>;
+  queuedCount?: number;
+  queuedMessages?: QueuedMessage[];
 }
 
 export interface SessionStatusEvent {
@@ -70,6 +90,7 @@ export class SessionRunManager {
     string,
     { state: SessionRunState; statusMessage: string | null }
   >();
+  private readonly queues = new Map<string, QueuedMessage[]>();
 
   startRun(sessionId: string): ActiveRun {
     if (this.activeRuns.has(sessionId)) {
@@ -77,6 +98,7 @@ export class SessionRunManager {
     }
 
     const runId = randomUUID();
+    const existingQueue = this.getQueue(sessionId);
     const snapshot: ActiveRunSnapshot = {
       runId,
       sessionId,
@@ -88,6 +110,8 @@ export class SessionRunManager {
       toolResults: [],
       files: [],
       pendingApprovals: [],
+      queuedCount: existingQueue.length,
+      queuedMessages: existingQueue,
     };
     const run: ActiveRun = {
       runId,
@@ -205,6 +229,17 @@ export class SessionRunManager {
               encoder.encode(`event: tool-approval-request\ndata: ${JSON.stringify(approval)}\n\n`),
             );
           }
+          const queued = this.getQueue(sessionId);
+          if (queued.length > 0) {
+            controller.enqueue(
+              encoder.encode(
+                `event: queue-updated\ndata: ${JSON.stringify({
+                  count: queued.length,
+                  items: queued,
+                })}\n\n`,
+              ),
+            );
+          }
           if (snapshot.accumulatedText.length > 0) {
             controller.enqueue(
               encoder.encode(`data: ${JSON.stringify(snapshot.accumulatedText)}\n\n`),
@@ -244,8 +279,113 @@ export class SessionRunManager {
   cancelRun(sessionId: string): boolean {
     const run = this.activeRuns.get(sessionId);
     if (!run) return false;
+    this.clearQueue(sessionId);
     run.abortController.abort('user_cancelled');
     return true;
+  }
+
+  enqueueMessage(
+    sessionId: string,
+    input: { message: string; attachmentIds?: string[] },
+  ): QueuedMessage {
+    const queue = this.queues.get(sessionId) ?? [];
+    if (queue.length >= MAX_QUEUED_MESSAGES) {
+      throw new QueueLimitError();
+    }
+    const item = createQueuedMessage(input);
+    queue.push(item);
+    this.queues.set(sessionId, queue);
+    this.syncQueueSnapshot(sessionId, queue);
+    this.emitQueueUpdated(sessionId, queue);
+    return cloneQueuedMessage(item);
+  }
+
+  getQueue(sessionId: string): QueuedMessage[] {
+    return cloneQueue(this.queues.get(sessionId) ?? []);
+  }
+
+  shiftQueue(sessionId: string): QueuedMessage | undefined {
+    const queue = this.queues.get(sessionId);
+    if (!queue || queue.length === 0) {
+      return undefined;
+    }
+    const item = queue.shift();
+    if (queue.length === 0) {
+      this.queues.delete(sessionId);
+    }
+    this.syncQueueSnapshot(sessionId, queue);
+    this.emitQueueUpdated(sessionId, queue);
+    return item ? cloneQueuedMessage(item) : undefined;
+  }
+
+  clearQueue(sessionId: string): number {
+    const queue = this.queues.get(sessionId);
+    if (!queue || queue.length === 0) {
+      return 0;
+    }
+    const removed = queue.length;
+    this.queues.delete(sessionId);
+    this.syncQueueSnapshot(sessionId, []);
+    this.emitQueueUpdated(sessionId, []);
+    return removed;
+  }
+
+  removeQueuedMessage(sessionId: string, queueId: string): boolean {
+    const queue = this.queues.get(sessionId);
+    if (!queue) {
+      return false;
+    }
+    const index = queue.findIndex((item) => item.id === queueId);
+    if (index === -1) {
+      return false;
+    }
+    queue.splice(index, 1);
+    if (queue.length === 0) {
+      this.queues.delete(sessionId);
+    }
+    this.syncQueueSnapshot(sessionId, queue);
+    this.emitQueueUpdated(sessionId, queue);
+    return true;
+  }
+
+  /**
+   * Inserts a priority message at the front of the queue and aborts the
+   * current turn. Explicit redirects always take precedence and bypass
+   * MAX_QUEUED_MESSAGES so a full queue can never block the user's redirect.
+   */
+  requestRedirect(
+    sessionId: string,
+    input: { message: string; attachmentIds?: string[] },
+  ): QueuedMessage | null {
+    const run = this.activeRuns.get(sessionId);
+    if (!run) {
+      return null;
+    }
+    const item = createQueuedMessage(input);
+    const queue = this.queues.get(sessionId) ?? [];
+    queue.unshift(item);
+    this.queues.set(sessionId, queue);
+    this.syncQueueSnapshot(sessionId, queue);
+    this.emitQueueUpdated(sessionId, queue);
+    this.emitFrame(sessionId, 'redirecting', {
+      messageId: item.id,
+      message: item.message,
+    });
+    run.abortController.abort('user_redirected');
+    return cloneQueuedMessage(item);
+  }
+
+  resetAbortForNextTurn(sessionId: string): AbortController | null {
+    const run = this.activeRuns.get(sessionId);
+    if (!run) {
+      return null;
+    }
+    const controller = new AbortController();
+    run.abortController = controller;
+    run.snapshot.state = 'thinking';
+    run.snapshot.statusMessage = 'Pensando...';
+    this.updateSessionState(sessionId, 'thinking', 'Pensando...');
+    return controller;
   }
 
   setNotifyOnFinish(
@@ -290,6 +430,12 @@ export class SessionRunManager {
     }
 
     this.activeRuns.delete(sessionId);
+    // Preserve queued messages when the run pauses for approval so they can be
+    // drained after the user answers. Any other terminal state discards stale
+    // queue entries.
+    if (doneReason !== 'awaiting-approval') {
+      this.queues.delete(sessionId);
+    }
 
     const finalState: SessionRunState =
       doneReason === 'awaiting-approval'
@@ -360,6 +506,36 @@ export class SessionRunManager {
       }
     }
   }
+
+  private syncQueueSnapshot(sessionId: string, queue: QueuedMessage[]): void {
+    const run = this.activeRuns.get(sessionId);
+    if (!run) return;
+    const copy = cloneQueue(queue);
+    run.snapshot.queuedCount = copy.length;
+    run.snapshot.queuedMessages = copy;
+  }
+
+  private emitQueueUpdated(sessionId: string, queue: QueuedMessage[]): void {
+    const items = cloneQueue(queue);
+    this.emitFrame(sessionId, 'queue-updated', { count: items.length, items });
+  }
+}
+
+function createQueuedMessage(input: { message: string; attachmentIds?: string[] }): QueuedMessage {
+  return {
+    id: randomUUID(),
+    message: input.message,
+    attachmentIds: [...(input.attachmentIds ?? [])],
+    enqueuedAt: new Date().toISOString(),
+  };
+}
+
+function cloneQueuedMessage(item: QueuedMessage): QueuedMessage {
+  return { ...item, attachmentIds: [...item.attachmentIds] };
+}
+
+function cloneQueue(queue: QueuedMessage[]): QueuedMessage[] {
+  return queue.map(cloneQueuedMessage);
 }
 
 function cloneSnapshot(snapshot: ActiveRunSnapshot): ActiveRunSnapshot {
@@ -368,5 +544,8 @@ function cloneSnapshot(snapshot: ActiveRunSnapshot): ActiveRunSnapshot {
     toolResults: snapshot.toolResults.map((item) => ({ ...item })),
     files: snapshot.files.map((item) => ({ ...item })),
     pendingApprovals: snapshot.pendingApprovals.map((item) => ({ ...item })),
+    ...(snapshot.queuedMessages !== undefined
+      ? { queuedMessages: cloneQueue(snapshot.queuedMessages) }
+      : {}),
   };
 }
