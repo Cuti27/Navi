@@ -383,4 +383,37 @@ describe('PrototypeManager', () => {
     }
     await expectPrototypeError(manager.readSafeFilesForArchive('missing-slug'), 'not_found', 404);
   });
+
+  it('persists optional sessionId in metadata and exposes it in list and get', async () => {
+    const withSession = await manager.create({
+      slug: 'session-app',
+      title: 'Session App',
+      sessionId: '  session-123  ',
+    });
+    expect(withSession.sessionId).toBe('session-123');
+
+    const metaPath = path.join(manager.protosDir, 'session-app', '.prototype.json');
+    const raw = JSON.parse(readFileSync(metaPath, 'utf8')) as { sessionId?: string };
+    expect(raw.sessionId).toBe('session-123');
+
+    expect((await manager.get('session-app')).sessionId).toBe('session-123');
+    const list = await manager.list();
+    expect(list.find((item) => item.slug === 'session-app')?.sessionId).toBe('session-123');
+
+    const withoutSession = await manager.create({ slug: 'plain-app', title: 'Plain App' });
+    expect(withoutSession.sessionId).toBeUndefined();
+    expect('sessionId' in withoutSession).toBe(false);
+    expect((await manager.get('plain-app')).sessionId).toBeUndefined();
+
+    await manager.writeFiles('session-app', [{ path: 'index.html', content: 'ok' }]);
+    expect((await manager.get('session-app')).sessionId).toBe('session-123');
+  });
+
+  it('ignores empty or invalid sessionId values when reading metadata', async () => {
+    await manager.create({ slug: 'empty-session', title: 'Empty', sessionId: '   ' });
+    const metaPath = path.join(manager.protosDir, 'empty-session', '.prototype.json');
+    const parsed = JSON.parse(readFileSync(metaPath, 'utf8')) as Record<string, unknown>;
+    expect(parsed.sessionId).toBeUndefined();
+    expect((await manager.get('empty-session')).sessionId).toBeUndefined();
+  });
 });

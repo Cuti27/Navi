@@ -24,6 +24,7 @@ export interface PrototypeMetadata {
   title: string;
   description: string;
   entryFile: string;
+  sessionId?: string;
   createdAt: string;
   updatedAt: string;
 }
@@ -60,6 +61,7 @@ export interface CreatePrototypeInput {
   title: string;
   description?: string;
   entryFile?: string;
+  sessionId?: string;
 }
 
 export interface PromoteResult {
@@ -273,11 +275,13 @@ export class PrototypeManager {
           updatedAt: validAuth.updatedAt,
         };
       }
+      const parsedSessionId = typeof parsed.sessionId === 'string' ? parsed.sessionId.trim() : '';
       const metadata: PrototypeMetadata = {
         slug: parsed.slug,
         title: parsed.title,
         description: parsed.description,
         entryFile: parsed.entryFile,
+        ...(parsedSessionId ? { sessionId: parsedSessionId } : {}),
         createdAt: parsed.createdAt,
         updatedAt: parsed.updatedAt,
       };
@@ -431,11 +435,13 @@ export class PrototypeManager {
     }
 
     const now = new Date().toISOString();
+    const sessionId = typeof input.sessionId === 'string' ? input.sessionId.trim() : '';
     const metadata: PrototypeMetadata = {
       slug: input.slug,
       title: input.title.trim(),
       description,
       entryFile,
+      ...(sessionId ? { sessionId } : {}),
       createdAt: now,
       updatedAt: now,
     };

@@ -4,9 +4,10 @@ import { createMockToolExecutor } from '../../../test/mocks/mcp-service.mock.js'
 
 describe('createMcpRoute', () => {
   it('GET /mcp/services returns active services', async () => {
+    const rules = { allowTools: ['tool1'], denyTools: ['tool1(rm *)'], autoApproveTools: [] };
     const executor = createMockToolExecutor({
       getActiveServices: () => [
-        { name: 'svc1', url: 'http://test', status: 'connected', tools: ['tool1'] },
+        { name: 'svc1', url: 'http://test', status: 'connected', tools: ['tool1'], rules },
       ],
     });
     const app = createMcpRoute(executor);
@@ -16,6 +17,7 @@ describe('createMcpRoute', () => {
     const body = await res.json();
     expect(body).toHaveLength(1);
     expect(body[0].name).toBe('svc1');
+    expect(body[0].rules).toEqual(rules);
   });
 
   it('GET /mcp/tools returns available tools', async () => {

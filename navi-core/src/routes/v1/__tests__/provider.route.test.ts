@@ -92,6 +92,7 @@ describe('createProviderRoute', () => {
         enabled: true,
         model: 'whisper-large-v3-turbo',
         acceptsRawAudio: true,
+        vocabularyCount: 7,
       }),
       getNtfyStatus: () => ({
         enabled: true,
@@ -108,6 +109,7 @@ describe('createProviderRoute', () => {
       enabled: true,
       model: 'whisper-large-v3-turbo',
       acceptsRawAudio: true,
+      vocabularyCount: 7,
     });
     expect(body.ntfy).toEqual({
       enabled: true,
@@ -185,5 +187,10 @@ describe('createProviderRoute', () => {
       info: { version: '1.0.0', title: 'Test' },
     });
     expect(doc.paths['/providers/status']?.get?.responses?.['200']).toBeDefined();
+    expect(doc.components?.schemas?.SelectableModel).toBeDefined();
+    const responseSchema = doc.paths['/providers/status']?.get?.responses?.['200'] as {
+      content?: { 'application/json'?: { schema?: Record<string, unknown> } };
+    };
+    expect(responseSchema?.content?.['application/json']?.schema).toBeDefined();
   });
 });

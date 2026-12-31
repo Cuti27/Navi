@@ -188,4 +188,25 @@ describe('prototype agent tools', () => {
     });
     expect(missing).toMatchObject({ error: expect.any(String) });
   });
+
+  it('propagates the optional sessionId when creating through tools', async () => {
+    const scopedTools = createPrototypeTools(manager, tokenService, {
+      sessionId: 'session-abc',
+    }) as Record<string, ExecutableTool>;
+    const created = await scopedTools.prototype_create.execute?.({
+      slug: 'scoped-app',
+      title: 'Scoped',
+    });
+    expect(created).toMatchObject({ slug: 'scoped-app', sessionId: 'session-abc' });
+
+    const details = await manager.get('scoped-app');
+    expect(details.sessionId).toBe('session-abc');
+
+    const legacy = await tools.prototype_create.execute?.({
+      slug: 'legacy-app',
+      title: 'Legacy',
+    });
+    expect(legacy).toMatchObject({ slug: 'legacy-app' });
+    expect((legacy as { sessionId?: string }).sessionId).toBeUndefined();
+  });
 });

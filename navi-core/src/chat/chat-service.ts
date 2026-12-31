@@ -647,6 +647,10 @@ export class ChatService {
     toolCallId: string,
   ): Promise<unknown> {
     const { toolExecutor, memoryTools, prototypeTools } = this.options;
+    if (toolExecutor?.isToolCallDenied?.(name, input)) {
+      log.warn({ sessionId, tool: name }, 'tool call denied by denyTools rule');
+      return { error: 'Herramienta denegada por regla de seguridad (denyTools)' };
+    }
     const enabledTools = (await toolExecutor?.getEnabledTools()) ?? {};
     const sessionTools = this.options.sessionToolsFactory?.(sessionId) ?? {};
     const tool =
@@ -1186,7 +1190,26 @@ export class ChatService {
       modelId = resolved.modelId;
     }
 
-    const mcpTools = (await toolExecutor?.getEnabledTools()) ?? {};
+    const rawMcpTools = (await toolExecutor?.getEnabledTools()) ?? {};
+    const mcpTools: Record<string, Tool> = {};
+    for (const [toolName, tool] of Object.entries(rawMcpTools)) {
+      const executable = tool as unknown as ExecutableTool;
+      const rawExecute = executable.execute;
+      if (typeof rawExecute !== 'function') {
+        mcpTools[toolName] = tool;
+        continue;
+      }
+      mcpTools[toolName] = {
+        ...tool,
+        execute: async (input: unknown, options?: unknown) => {
+          if (toolExecutor?.isToolCallDenied?.(toolName, input)) {
+            log.warn({ sessionId, tool: toolName }, 'tool execution blocked by denyTools rule');
+            return { error: 'Herramienta denegada por regla de seguridad (denyTools)' };
+          }
+          return await rawExecute.call(tool, input, options);
+        },
+      } as unknown as Tool;
+    }
     const sessionTools = this.options.sessionToolsFactory?.(sessionId) ?? {};
     const tools: Record<string, Tool> = {
       ...mcpTools,
@@ -1212,8 +1235,15 @@ export class ChatService {
       abortSignal: run.abortController.signal,
       stopWhen: isStepCount(getMaxToolSteps()),
       toolApproval: ({ toolCall }) => {
+        if (toolExecutor?.isToolCallDenied?.(toolCall.toolName, toolCall.input)) {
+          log.debug(
+            { tool: toolCall.toolName },
+            'auto-approving denied tool call so wrapper returns controlled error',
+          );
+          return 'approved';
+        }
         if (
-          toolExecutor?.isToolReadOnly(toolCall.toolName) ||
+          toolExecutor?.isToolReadOnly(toolCall.toolName, toolCall.input) ||
           readOnlyToolNames?.has(toolCall.toolName)
         ) {
           log.debug({ tool: toolCall.toolName }, 'auto-approving read-only tool');

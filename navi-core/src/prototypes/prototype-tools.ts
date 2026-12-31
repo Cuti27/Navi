@@ -21,9 +21,14 @@ function errorMessage(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
 }
 
+export interface PrototypeToolsOptions {
+  sessionId?: string;
+}
+
 export function createPrototypeTools(
   prototypeManager: PrototypeManager,
   tokenService: PreviewTokenService,
+  options?: PrototypeToolsOptions,
 ): Record<string, Tool> {
   return {
     prototype_list: tool({
@@ -83,7 +88,13 @@ export function createPrototypeTools(
         entryFile?: string;
       }) => {
         try {
-          return await prototypeManager.create({ slug, title, description, entryFile });
+          return await prototypeManager.create({
+            slug,
+            title,
+            description,
+            entryFile,
+            sessionId: options?.sessionId,
+          });
         } catch (err) {
           return { error: errorMessage(err) };
         }

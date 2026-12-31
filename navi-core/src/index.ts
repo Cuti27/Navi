@@ -1,5 +1,6 @@
 import 'dotenv/config';
 
+import { randomUUID } from 'node:crypto';
 import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { serve } from '@hono/node-server';
@@ -13,8 +14,19 @@ import { CompactionService } from './chat/compaction-service.js';
 import { LlmTitleGenerator } from './chat/title-generator.js';
 import { createTranscriptionServiceFromEnv } from './chat/transcription-service.js';
 import { SessionRunManager } from './chat/session-run-manager.js';
+import { RewindService } from './chat/rewind-service.js';
+import {
+  createUserQuestionTools,
+  USER_QUESTION_AUTO_APPROVE_TOOLS,
+} from './chat/user-question-tools.js';
+import { createHistoryTools, HISTORY_READ_ONLY_TOOLS } from './chat/history-tools.js';
 import { NtfyService } from './notifications/ntfy-service.js';
 import { createNtfyTools, NTFY_AUTO_APPROVE_TOOLS } from './notifications/ntfy-tools.js';
+import { SkillStore } from './skills/skill-store.js';
+import { createSkillTools, SKILL_READ_ONLY_TOOLS } from './skills/skill-tools.js';
+import { DrizzleScheduleRepository } from './db/repositories/schedule.repository.js';
+import { createScheduleTools, SCHEDULE_READ_ONLY_TOOLS } from './schedules/schedule-tools.js';
+import { SchedulerService } from './schedules/scheduler-service.js';
 import { createV1Routes } from './routes/v1/index.js';
 import { requestLogger } from './middleware/request-logger.js';
 import { getLogger } from './logger/logger.js';
@@ -30,6 +42,8 @@ import { DrizzleSessionRepository } from './db/repositories/session.repository.j
 import { DrizzleMessageRepository } from './db/repositories/message.repository.js';
 import { DrizzleApprovalRepository } from './db/repositories/approval.repository.js';
 import { DrizzleFileRepository } from './db/repositories/file.repository.js';
+import { DrizzleUserQuestionRepository } from './db/repositories/user-question.repository.js';
+import { DrizzleSearchRepository } from './db/repositories/search.repository.js';
 import { FileStore } from './files/file-store.js';
 import { DynamicSystemPromptBuilder } from './prompts/dynamic-system-prompt.js';
 import { MemoryStore } from './memory/memory-store.js';
@@ -70,11 +84,19 @@ log.info({ databaseUrl }, 'database migrated');
 const sessionRepository = new DrizzleSessionRepository(db);
 const messageRepository = new DrizzleMessageRepository(db);
 const approvalRepository = new DrizzleApprovalRepository(db);
+const userQuestionRepository = new DrizzleUserQuestionRepository(db);
+const searchRepository = new DrizzleSearchRepository(db);
+searchRepository.reindexAll();
+const rewindService = new RewindService({ sessionRepository, messageRepository });
 const fileStore = new FileStore();
 const fileRepository = new DrizzleFileRepository(db);
+const scheduleRepository = new DrizzleScheduleRepository(db);
 
 const toolExecutor = new McpToolService(mcpConfig.servers);
 void toolExecutor.connect();
+
+const skillStore = new SkillStore(process.env.SKILLS_DIR);
+await skillStore.reload();
 
 const memoryStore = new MemoryStore(memoryDir);
 const memoryRepository = new MemoryRepository(db, memoryStore);
@@ -87,15 +109,20 @@ const memoryToolNames = Object.keys(memoryTools);
 const workspacesDir = process.env.WORKSPACES_DIR ?? './data/workspaces';
 const prototypeManager = new PrototypeManager({ workspacesDir });
 const previewTokenService = new PreviewTokenService();
-const prototypeTools = createPrototypeTools(prototypeManager, previewTokenService);
-const prototypeToolNames = Object.keys(prototypeTools);
+const prototypeToolNames = Object.keys(createPrototypeTools(prototypeManager, previewTokenService));
 const ntfyService = new NtfyService();
 const ntfyTools = createNtfyTools(ntfyService);
 const ntfyToolNames = Object.keys(ntfyTools);
+const skillTools = createSkillTools(skillStore);
+const scheduleTools = createScheduleTools(scheduleRepository);
 const readOnlyToolNames = new Set<string>([
   ...MEMORY_READ_ONLY_TOOLS,
   ...PROTOTYPE_READ_AND_SANDBOX_TOOLS,
   ...NTFY_AUTO_APPROVE_TOOLS,
+  ...USER_QUESTION_AUTO_APPROVE_TOOLS,
+  ...HISTORY_READ_ONLY_TOOLS,
+  ...SKILL_READ_ONLY_TOOLS,
+  ...SCHEDULE_READ_ONLY_TOOLS,
 ]);
 
 const systemPromptBuilder = new DynamicSystemPromptBuilder({
@@ -104,6 +131,10 @@ const systemPromptBuilder = new DynamicSystemPromptBuilder({
   memoryToolNames,
   prototypeToolNames,
   ntfyToolNames,
+  skillStore,
+  historyToolNames: ['history_search', 'compaction_checkpoint'],
+  scheduleToolNames: Object.keys(scheduleTools),
+  hasAskUserTool: true,
 });
 
 const compactionService = new CompactionService({
@@ -140,14 +171,28 @@ const chatService = new ChatService({
   compactionService,
   titleGenerator,
   memoryTools,
-  prototypeTools,
   readOnlyToolNames,
   memoryContextBuilder,
   fileStore,
   fileRepository,
   runManager,
   resolveModel: (role) => modelRouter.resolve(role),
-  extraTools: ntfyTools,
+  resolveSessionModel: (opts) => modelRouter.resolveForSession(opts),
+  sessionToolsFactory: (sessionId) => ({
+    ...createPrototypeTools(prototypeManager, previewTokenService, { sessionId }),
+    ...createUserQuestionTools({
+      sessionId,
+      userQuestionRepository,
+      onQuestionCreated: (question) => runManager.emitFrame(sessionId, 'user-question', question),
+    }),
+    ...createHistoryTools({
+      sessionId,
+      messageRepository,
+      sessionRepository,
+      searchRepository,
+    }),
+  }),
+  extraTools: { ...ntfyTools, ...skillTools, ...scheduleTools },
   onRunNotifyFinish: async ({ sessionTitle, reason, previewText }) => {
     if (!ntfyService.isEnabled()) return;
     const title =
@@ -164,6 +209,32 @@ const chatService = new ChatService({
     });
   },
 });
+
+const schedulerService = new SchedulerService({
+  scheduleRepository,
+  onExecuteTask: async (task) => {
+    let sessionId = task.targetSessionId ?? null;
+    if (sessionId) {
+      const existing = await sessionRepository.getById(sessionId);
+      if (!existing) {
+        sessionId = null;
+      }
+    }
+    if (!sessionId) {
+      const created = await sessionRepository.create({
+        id: randomUUID(),
+        title: `[Programada] ${task.title}`,
+      });
+      sessionId = created.id;
+    }
+    const result = await chatService.runPromptInBackground(sessionId, task.prompt, {
+      notifyOnFinish: task.notifyOnFinish,
+    });
+    const status: 'success' | 'skipped' = result.started || result.queued ? 'success' : 'skipped';
+    return { sessionId, status };
+  },
+});
+schedulerService.start();
 
 const app = new Hono();
 
@@ -219,6 +290,36 @@ app.route(
     previewTokenService,
     runManager,
     approvalRepository,
+    userQuestionRepository,
+    searchRepository,
+    rewindService,
+    skillStore,
+    scheduleRepository,
+    schedulerService,
+    onQuestionAnswered: async ({ sessionId, formattedReply }) => {
+      const result = await chatService.runPromptInBackground(sessionId, formattedReply);
+      return result.started || result.queued;
+    },
+    listSessionPrototypes: async (sessionId) => {
+      const prototypes = await prototypeManager.list();
+      return prototypes
+        .filter((prototype) => prototype.sessionId === sessionId)
+        .map((prototype) => {
+          const link = previewTokenService.createPreviewLink(prototype.slug);
+          return {
+            slug: prototype.slug,
+            title: prototype.title,
+            description: prototype.description,
+            entryFile: prototype.entryFile,
+            fileCount: prototype.fileCount,
+            protected: prototype.protected,
+            previewUrl: link.previewUrl,
+            previewExpiresAt: link.expiresAt,
+            createdAt: prototype.createdAt,
+            updatedAt: prototype.updatedAt,
+          };
+        });
+    },
     getSttStatus: () => sttStatus,
     getNtfyStatus: () => ntfyService.getStatus(),
   }),
@@ -242,6 +343,7 @@ if (process.env.PREVIEW_ENABLED !== 'false') {
   const previewApp = createPreviewApp({
     prototypeManager,
     tokenService: previewTokenService,
+    naviPublicUrl: process.env.NAVI_PUBLIC_URL,
   });
   const previewPort = Number(process.env.PREVIEW_PORT) || 3002;
   serve(

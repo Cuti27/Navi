@@ -215,4 +215,78 @@ describe('DynamicSystemPromptBuilder', () => {
     expect(result).toContain('proactiva');
     expect(result).toContain('automática');
   });
+
+  it('includes dynamic skills section only when the skill index is non-empty', () => {
+    const empty = new DynamicSystemPromptBuilder({
+      basePrompt: 'Eres Navi.',
+      toolExecutor: createMockToolExecutor(),
+      skillStore: { getPromptIndex: () => '' } as never,
+    });
+    expect(empty.build()).not.toContain('## Skills dinámicas');
+
+    const withSkills = new DynamicSystemPromptBuilder({
+      basePrompt: 'Eres Navi.',
+      toolExecutor: createMockToolExecutor(),
+      skillStore: {
+        getPromptIndex: () => '- /deploy — Deploy: Despliega la app',
+      } as never,
+    });
+    const result = withSkills.build();
+    expect(result).toContain('## Skills dinámicas');
+    expect(result).toContain('load_skill');
+    expect(result).toContain('/comando');
+    expect(result).toContain('- /deploy — Deploy: Despliega la app');
+  });
+
+  it('includes ask_user guidance only when hasAskUserTool is enabled', () => {
+    const without = new DynamicSystemPromptBuilder({
+      basePrompt: 'Eres Navi.',
+      toolExecutor: createMockToolExecutor(),
+    });
+    expect(without.build()).not.toContain('## Preguntas al usuario');
+
+    const withAskUser = new DynamicSystemPromptBuilder({
+      basePrompt: 'Eres Navi.',
+      toolExecutor: createMockToolExecutor(),
+      hasAskUserTool: true,
+    });
+    const result = withAskUser.build();
+    expect(result).toContain('## Preguntas al usuario (ask_user)');
+    expect(result).toContain('ask_user');
+    expect(result).toContain('decisión');
+    expect(result).toContain('triviales');
+  });
+
+  it('includes history search and checkpoint guidance when history tools are provided', () => {
+    const builderWithHistory = new DynamicSystemPromptBuilder({
+      basePrompt: 'Eres Navi.',
+      toolExecutor: createMockToolExecutor(),
+      historyToolNames: ['history_search', 'compaction_checkpoint'],
+    });
+    const result = builderWithHistory.build();
+    expect(result).toContain('## Historial y checkpoints');
+    expect(result).toContain('history_search');
+    expect(result).toContain('compaction_checkpoint');
+    expect(result).toContain('compactados');
+  });
+
+  it('includes schedule guidance with explicit request and HITL rules', () => {
+    const withoutSchedules = new DynamicSystemPromptBuilder({
+      basePrompt: 'Eres Navi.',
+      toolExecutor: createMockToolExecutor(),
+    });
+    expect(withoutSchedules.build()).not.toContain('## Tareas programadas');
+
+    const withSchedules = new DynamicSystemPromptBuilder({
+      basePrompt: 'Eres Navi.',
+      toolExecutor: createMockToolExecutor(),
+      scheduleToolNames: ['schedule_list', 'schedule_create', 'schedule_toggle', 'schedule_delete'],
+    });
+    const result = withSchedules.build();
+    expect(result).toContain('## Tareas programadas');
+    expect(result).toContain('schedule_list');
+    expect(result).toContain('solo cuando el usuario lo pida explícitamente');
+    expect(result).toContain('solo lectura');
+    expect(result).toContain('HITL');
+  });
 });
