@@ -13,6 +13,12 @@ import type { FileRepository } from '../../../db/repositories/file.repository.js
 import type { ModelRouter } from '../../../providers/model-router.js';
 import type { PrototypeManager } from '../../../prototypes/prototype-manager.js';
 import type { PreviewTokenService } from '../../../preview/preview-token.js';
+import type { UserQuestionRepository } from '../../../db/repositories/user-question.repository.js';
+import type { SearchRepository } from '../../../db/repositories/search.repository.js';
+import type { RewindService } from '../../../chat/rewind-service.js';
+import type { SkillStore } from '../../../skills/skill-store.js';
+import type { ScheduleRepository } from '../../../db/repositories/schedule.repository.js';
+import type { SchedulerService } from '../../../schedules/scheduler-service.js';
 import { vi } from 'vitest';
 
 function createMockV1Options() {
@@ -33,6 +39,12 @@ function createMockV1Options() {
     } as unknown as PreviewTokenService,
     runManager: {} as SessionRunManager,
     approvalRepository: {} as ApprovalRepository,
+    userQuestionRepository: {} as UserQuestionRepository,
+    searchRepository: {} as SearchRepository,
+    rewindService: {} as RewindService,
+    skillStore: {} as SkillStore,
+    scheduleRepository: {} as ScheduleRepository,
+    schedulerService: {} as SchedulerService,
     getSttStatus: () => ({
       provider: 'disabled' as const,
       enabled: false,
@@ -78,6 +90,20 @@ describe('Swagger docs', () => {
     expect(doc.paths['/prototypes/:slug']).toBeDefined();
     expect(doc.paths['/chat/:sessionId/cancel']).toBeDefined();
     expect(doc.paths['/chat/:sessionId/notify-on-finish']).toBeDefined();
+    expect(doc.paths['/for-you']).toBeDefined();
+    expect(doc.paths['/sessions/:id/questions']).toBeDefined();
+    expect(doc.paths['/questions/:id/answer']).toBeDefined();
+    expect(doc.paths['/questions/:id/dismiss']).toBeDefined();
+    expect(doc.paths['/sessions/:id/mark-read']).toBeDefined();
+    expect(doc.paths['/sessions/:id/artifacts']).toBeDefined();
+    expect(doc.paths['/chat/:sessionId/queue']).toBeDefined();
+    expect(doc.paths['/chat/:sessionId/redirect']).toBeDefined();
+    expect(doc.paths['/search']).toBeDefined();
+    expect(doc.paths['/sessions/:id/rewind']).toBeDefined();
+    expect(doc.paths['/skills']).toBeDefined();
+    expect(doc.paths['/skills/reload']).toBeDefined();
+    expect(doc.paths['/schedules']).toBeDefined();
+    expect(doc.paths['/schedules/:id/run-now']).toBeDefined();
     // Plain Hono routes (multipart) are not part of the OpenAPI doc.
     expect(doc.paths['/chat/transcribe']).toBeUndefined();
   });

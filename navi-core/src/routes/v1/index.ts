@@ -23,6 +23,18 @@ import { createProviderRoute } from './provider.route.js';
 import type { PrototypeManager } from '../../prototypes/prototype-manager.js';
 import type { PreviewTokenService } from '../../preview/preview-token.js';
 import { createPrototypeRoute } from './prototype.route.js';
+import type { UserQuestionRepository } from '../../db/repositories/user-question.repository.js';
+import type { SearchRepository } from '../../db/repositories/search.repository.js';
+import type { ScheduleRepository } from '../../db/repositories/schedule.repository.js';
+import type { RewindService } from '../../chat/rewind-service.js';
+import type { SkillStore } from '../../skills/skill-store.js';
+import type { SchedulerService } from '../../schedules/scheduler-service.js';
+import { createForYouRoute, type ForYouRouteOptions } from './for-you.route.js';
+import { createArtifactsRoute, type ArtifactsRouteOptions } from './artifacts.route.js';
+import { createSearchRoute } from './search.route.js';
+import { createRewindRoute } from './rewind.route.js';
+import { createSkillRoute } from './skill.route.js';
+import { createScheduleRoute } from './schedule.route.js';
 
 export interface V1RoutesOptions {
   chatService: ChatService;
@@ -38,6 +50,14 @@ export interface V1RoutesOptions {
   previewTokenService?: PreviewTokenService;
   runManager?: SessionRunManager;
   approvalRepository?: ApprovalRepository;
+  userQuestionRepository?: UserQuestionRepository;
+  searchRepository?: SearchRepository;
+  rewindService?: RewindService;
+  skillStore?: SkillStore;
+  scheduleRepository?: ScheduleRepository;
+  schedulerService?: SchedulerService;
+  onQuestionAnswered?: ForYouRouteOptions['onQuestionAnswered'];
+  listSessionPrototypes?: ArtifactsRouteOptions['listSessionPrototypes'];
   getSttStatus?: () => SttStatus;
   getNtfyStatus?: () => NtfyStatus;
 }
@@ -55,6 +75,8 @@ export function createV1Routes(options: V1RoutesOptions) {
       runManager: options.runManager,
       approvalRepository: options.approvalRepository,
       chatService: options.chatService,
+      userQuestionRepository: options.userQuestionRepository,
+      modelRouter: options.modelRouter,
     }),
   );
   app.route('/', createMemoryRoute(options.memoryRepository));
@@ -63,6 +85,39 @@ export function createV1Routes(options: V1RoutesOptions) {
       '/',
       createFileRoute(options.fileStore, options.fileRepository, options.sessionRepository),
     );
+  }
+  if (options.fileRepository) {
+    app.route(
+      '/',
+      createArtifactsRoute({
+        sessionRepository: options.sessionRepository,
+        fileRepository: options.fileRepository,
+        listSessionPrototypes: options.listSessionPrototypes,
+      }),
+    );
+  }
+  if (options.approvalRepository && options.userQuestionRepository) {
+    app.route(
+      '/',
+      createForYouRoute({
+        sessionRepository: options.sessionRepository,
+        approvalRepository: options.approvalRepository,
+        userQuestionRepository: options.userQuestionRepository,
+        onQuestionAnswered: options.onQuestionAnswered,
+      }),
+    );
+  }
+  if (options.searchRepository) {
+    app.route('/', createSearchRoute(options.searchRepository));
+  }
+  if (options.rewindService) {
+    app.route('/', createRewindRoute(options.rewindService));
+  }
+  if (options.skillStore) {
+    app.route('/', createSkillRoute(options.skillStore));
+  }
+  if (options.scheduleRepository) {
+    app.route('/', createScheduleRoute(options.scheduleRepository, options.schedulerService));
   }
   if (options.modelRouter) {
     app.route(

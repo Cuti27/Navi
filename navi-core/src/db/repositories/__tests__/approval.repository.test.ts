@@ -51,6 +51,29 @@ describe('DrizzleApprovalRepository', () => {
     pending.forEach((a) => expect(a.status).toBe('pending'));
   });
 
+  it('listAllPending returns pending approvals across sessions ordered by createdAt desc', async () => {
+    const otherSession = await sessionRepo.create(buildSession({ title: 'Otra' }));
+    const older = buildToolApproval(sessionId, {
+      status: 'pending',
+      createdAt: new Date('2026-01-01T10:00:00Z'),
+    });
+    const newer = buildToolApproval(otherSession.id, {
+      status: 'pending',
+      createdAt: new Date('2026-01-01T12:00:00Z'),
+    });
+    const approved = buildToolApproval(sessionId, {
+      status: 'approved',
+      createdAt: new Date('2026-01-01T13:00:00Z'),
+    });
+    await approvalRepo.create(older);
+    await approvalRepo.create(newer);
+    await approvalRepo.create(approved);
+
+    const pending = await approvalRepo.listAllPending();
+    expect(pending.map((a) => a.id)).toEqual([newer.id, older.id]);
+    pending.forEach((a) => expect(a.status).toBe('pending'));
+  });
+
   it('approves a pending approval', async () => {
     const input = buildToolApproval(sessionId);
     await approvalRepo.create(input);

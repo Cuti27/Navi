@@ -11,6 +11,7 @@ interface PrototypeFixture {
   previewUrl: string;
   previewExpiresAt: string;
   protected?: boolean;
+  sessionId?: string;
 }
 
 function buildPrototype(overrides: Partial<PrototypeFixture> = {}): PrototypeFixture {
@@ -26,12 +27,21 @@ function buildPrototype(overrides: Partial<PrototypeFixture> = {}): PrototypeFix
     previewUrl: 'http://localhost:3002/p/demo/token-1/',
     previewExpiresAt: new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString(),
     protected: false,
+    sessionId: 'session-demo',
     ...overrides,
   };
 }
 
 async function mockNaviApi(page: Page) {
   const prototypes = [buildPrototype()];
+
+  await page.context().route('http://localhost:3002/**', async (route) => {
+    await route.fulfill({
+      status: 200,
+      contentType: 'text/html',
+      body: '<!doctype html><html><body>Preview</body></html>',
+    });
+  });
 
   await page.route('**/api/v1/sessions**', async (route) => {
     const request = route.request();
@@ -250,6 +260,17 @@ async function runPrototypeFlows(page: Page) {
 async function runPrototypeV2Flows(page: Page) {
   await expect(page.getByTestId('prototype-card-demo')).toBeVisible();
   await expect(page.getByTestId('prototype-pin-badge')).toHaveCount(0);
+  await expect(page.getByTestId('prototype-session-link')).toHaveAttribute(
+    'href',
+    '/chat/session-demo',
+  );
+
+  const popupPromise = page.waitForEvent('popup');
+  await page.getByTestId('open-inspect-button').click();
+  const popup = await popupPromise;
+  await expect(popup).toHaveURL('http://localhost:3002/p/demo/fresh-token/?inspect=1');
+  await popup.close();
+  await expectNoHorizontalScroll(page);
 
   await page.getByTestId('pin-button').click();
   await expect(page.getByTestId('pin-panel')).toBeVisible();

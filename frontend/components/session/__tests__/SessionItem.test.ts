@@ -150,4 +150,65 @@ describe('SessionItem', () => {
     });
     expect(wrapper.find('[data-testid="session-live-status"]').exists()).toBe(false);
   });
+
+  it('renders the SIN LEER badge only when unread is true', async () => {
+    const unreadWrapper = await mountSuspended(SessionItem, {
+      props: { session: { ...session, unread: true } },
+    });
+    const badge = unreadWrapper.find('[data-testid="session-unread-badge"]');
+    expect(badge.exists()).toBe(true);
+    expect(badge.text()).toBe('SIN LEER');
+    expect(unreadWrapper.find('[data-testid="session-question-badge"]').exists()).toBe(false);
+    expect(unreadWrapper.find('[data-testid="session-branch-badge"]').exists()).toBe(false);
+
+    const readWrapper = await mountSuspended(SessionItem, {
+      props: { session: { ...session, unread: false } },
+    });
+    expect(readWrapper.find('[data-testid="session-unread-badge"]').exists()).toBe(false);
+  });
+
+  it('renders the PREGUNTA badge when openQuestionsCount is greater than zero', async () => {
+    const wrapper = await mountSuspended(SessionItem, {
+      props: { session: { ...session, openQuestionsCount: 2 } },
+    });
+    const badge = wrapper.find('[data-testid="session-question-badge"]');
+    expect(badge.exists()).toBe(true);
+    expect(badge.text()).toBe('PREGUNTA');
+
+    const zeroWrapper = await mountSuspended(SessionItem, {
+      props: { session: { ...session, openQuestionsCount: 0 } },
+    });
+    expect(zeroWrapper.find('[data-testid="session-question-badge"]').exists()).toBe(false);
+  });
+
+  it('renders the Rama indicator when branchParentSessionId is present', async () => {
+    const wrapper = await mountSuspended(SessionItem, {
+      props: { session: { ...session, branchParentSessionId: 'parent-1' } },
+    });
+    const badge = wrapper.find('[data-testid="session-branch-badge"]');
+    expect(badge.exists()).toBe(true);
+    expect(badge.text()).toContain('Rama');
+
+    const rootWrapper = await mountSuspended(SessionItem, {
+      props: { session: { ...session, branchParentSessionId: null } },
+    });
+    expect(rootWrapper.find('[data-testid="session-branch-badge"]').exists()).toBe(false);
+  });
+
+  it('renders all badges without nested buttons', async () => {
+    const wrapper = await mountSuspended(SessionItem, {
+      props: {
+        session: {
+          ...session,
+          unread: true,
+          openQuestionsCount: 1,
+          branchParentSessionId: 'parent-1',
+        },
+      },
+    });
+    expect(wrapper.find('[data-testid="session-unread-badge"]').exists()).toBe(true);
+    expect(wrapper.find('[data-testid="session-question-badge"]').exists()).toBe(true);
+    expect(wrapper.find('[data-testid="session-branch-badge"]').exists()).toBe(true);
+    expect(wrapper.findAll('button button')).toHaveLength(0);
+  });
 });

@@ -18,8 +18,10 @@ import { normalizeHistoryWindow, normalizeToolResultOutput } from './history-win
 import {
   SessionRunManager,
   RunConflictError,
+  QueueLimitError,
   type ActiveRun,
   type DoneReason,
+  type QueuedMessage,
 } from './session-run-manager.js';
 
 export interface ChatServiceOptions {
@@ -50,6 +52,13 @@ export interface ChatServiceOptions {
   runManager?: SessionRunManager;
   /** Resolves the provider/model for a role (e.g. `vision` when images are present). */
   resolveModel?: (role: 'assistant' | 'vision') => { provider: AIProvider; modelId: string };
+  /** Resolves the model for a session, honoring its model override and image presence. */
+  resolveSessionModel?: (opts: { modelOverride?: string | null; hasImages?: boolean }) => {
+    provider: AIProvider;
+    modelId: string;
+  };
+  /** Returns session-scoped tools merged into the model toolset and tool executor. */
+  sessionToolsFactory?: (sessionId: string) => Record<string, Tool>;
   /** Additional tools merged into the tools passed to the model. */
   extraTools?: Record<string, Tool>;
   /** Called when a run with notify-on-finish enabled completes. */
@@ -203,6 +212,12 @@ interface ExecutableTool {
 
 const log = getLogger('chat');
 const RESPONSE_PERSIST_TIMEOUT_MS = 10_000;
+const USAGE_RESOLVE_TIMEOUT_MS = 1_000;
+
+interface UsageLike {
+  inputTokens?: number;
+  outputTokens?: number;
+}
 
 export class ChatService {
   private readonly options: ChatServiceOptions;
@@ -231,6 +246,112 @@ export class ChatService {
     return this.runManager.setNotifyOnFinish(sessionId, enabled);
   }
 
+  getQueuedMessages(sessionId: string): QueuedMessage[] {
+    return this.runManager.getQueue(sessionId);
+  }
+
+  async enqueueMessage(
+    sessionId: string,
+    message: string,
+    attachmentIds: string[] = [],
+  ): Promise<
+    | { status: 202; item: QueuedMessage; count: number }
+    | { status: 400 | 403 | 404 | 409 | 429; error: string }
+  > {
+    const session = await this.options.sessionRepository.getById(sessionId);
+    if (!session) {
+      return { status: 404, error: 'Session not found' };
+    }
+    if (!message.trim() && attachmentIds.length === 0) {
+      return { status: 400, error: 'Message or attachmentIds is required' };
+    }
+    if (!this.runManager.getActiveRun(sessionId)) {
+      return { status: 409, error: 'La sesión no tiene una respuesta en curso' };
+    }
+    const attachments = await this.validateAttachments(sessionId, attachmentIds);
+    if (!attachments.ok) {
+      return { status: attachments.status, error: attachments.error };
+    }
+    try {
+      const item = this.runManager.enqueueMessage(sessionId, { message, attachmentIds });
+      return { status: 202, item, count: this.runManager.getQueue(sessionId).length };
+    } catch (error) {
+      if (error instanceof QueueLimitError) {
+        return { status: 429, error: error.message };
+      }
+      throw error;
+    }
+  }
+
+  async redirectActiveRun(
+    sessionId: string,
+    message: string,
+    attachmentIds: string[] = [],
+  ): Promise<
+    { status: 202; item: QueuedMessage } | { status: 400 | 403 | 404 | 409; error: string }
+  > {
+    const session = await this.options.sessionRepository.getById(sessionId);
+    if (!session) {
+      return { status: 404, error: 'Session not found' };
+    }
+    if (!message.trim() && attachmentIds.length === 0) {
+      return { status: 400, error: 'Message or attachmentIds is required' };
+    }
+    if (!this.runManager.getActiveRun(sessionId)) {
+      return { status: 409, error: 'La sesión no tiene una respuesta en curso' };
+    }
+    const attachments = await this.validateAttachments(sessionId, attachmentIds);
+    if (!attachments.ok) {
+      return { status: attachments.status, error: attachments.error };
+    }
+    const item = this.runManager.requestRedirect(sessionId, { message, attachmentIds });
+    if (!item) {
+      return { status: 409, error: 'La sesión no tiene una respuesta en curso' };
+    }
+    return { status: 202, item };
+  }
+
+  clearQueuedMessages(sessionId: string): number {
+    return this.runManager.clearQueue(sessionId);
+  }
+
+  removeQueuedMessage(sessionId: string, queueId: string): boolean {
+    return this.runManager.removeQueuedMessage(sessionId, queueId);
+  }
+
+  async runPromptInBackground(
+    sessionId: string,
+    message: string,
+    options: { notifyOnFinish?: boolean } = {},
+  ): Promise<{ started: boolean; queued: boolean }> {
+    const session = await this.options.sessionRepository.getById(sessionId);
+    if (!session) {
+      return { started: false, queued: false };
+    }
+    if (this.runManager.getActiveRun(sessionId)) {
+      const enqueued = await this.enqueueMessage(sessionId, message);
+      if (enqueued.status === 202) {
+        return { started: false, queued: true };
+      }
+      return { started: false, queued: false };
+    }
+    const response = await this.streamResponse(sessionId, message);
+    if (response.status !== 200) {
+      if (response.status === 409) {
+        const enqueued = await this.enqueueMessage(sessionId, message);
+        if (enqueued.status === 202) {
+          return { started: false, queued: true };
+        }
+      }
+      return { started: false, queued: false };
+    }
+    if (options.notifyOnFinish) {
+      this.runManager.setNotifyOnFinish(sessionId, true);
+    }
+    await response.body?.cancel().catch(() => {});
+    return { started: true, queued: false };
+  }
+
   async streamActiveRun(sessionId: string): Promise<Response> {
     return new Response(this.runManager.subscribe(sessionId, { replay: true }), {
       headers: SSE_HEADERS,
@@ -254,8 +375,7 @@ export class ChatService {
     cancelPendingApprovals = false,
     attachmentIds: string[] = [],
   ): Promise<Response> {
-    const { sessionRepository, messageRepository, approvalRepository, fileRepository, fileStore } =
-      this.options;
+    const { sessionRepository, messageRepository, approvalRepository } = this.options;
 
     const session = await sessionRepository.getById(sessionId);
     if (!session) {
@@ -266,25 +386,11 @@ export class ChatService {
       return jsonResponse({ error: 'La sesión ya tiene una respuesta en curso' }, 409);
     }
 
-    const attachedFiles: Array<{ id: string; mediaType: string }> = [];
-    if (attachmentIds.length > 0) {
-      if (!fileRepository || !fileStore) {
-        return jsonResponse(
-          { error: 'Los adjuntos no están disponibles en esta configuración' },
-          400,
-        );
-      }
-      for (const id of attachmentIds) {
-        const file = await fileRepository.getById(id);
-        if (!file) {
-          return jsonResponse({ error: 'File not found' }, 404);
-        }
-        if (file.sessionId !== sessionId) {
-          return jsonResponse({ error: 'File does not belong to this session' }, 403);
-        }
-        attachedFiles.push({ id: file.id, mediaType: file.mediaType });
-      }
+    const attachmentResult = await this.validateAttachments(sessionId, attachmentIds);
+    if (!attachmentResult.ok) {
+      return jsonResponse({ error: attachmentResult.error }, attachmentResult.status);
     }
+    const attachedFiles = attachmentResult.attachedFiles;
 
     // If the user starts a new message while tool approvals are pending,
     // deny them and record the tools as cancelled. This keeps the message
@@ -333,6 +439,70 @@ export class ChatService {
 
     return new Response(this.runManager.subscribe(sessionId, { replay: true }), {
       headers: SSE_HEADERS,
+    });
+  }
+
+  private async validateAttachments(
+    sessionId: string,
+    attachmentIds: string[],
+  ): Promise<
+    | { ok: true; attachedFiles: Array<{ id: string; mediaType: string }> }
+    | { ok: false; status: 400 | 403 | 404; error: string }
+  > {
+    const { fileRepository, fileStore } = this.options;
+    const attachedFiles: Array<{ id: string; mediaType: string }> = [];
+    if (attachmentIds.length === 0) {
+      return { ok: true, attachedFiles };
+    }
+    if (!fileRepository || !fileStore) {
+      return {
+        ok: false,
+        status: 400,
+        error: 'Los adjuntos no están disponibles en esta configuración',
+      };
+    }
+    for (const id of attachmentIds) {
+      const file = await fileRepository.getById(id);
+      if (!file) {
+        return { ok: false, status: 404, error: 'File not found' };
+      }
+      if (file.sessionId !== sessionId) {
+        return { ok: false, status: 403, error: 'File does not belong to this session' };
+      }
+      attachedFiles.push({ id: file.id, mediaType: file.mediaType });
+    }
+    return { ok: true, attachedFiles };
+  }
+
+  private async persistUserMessage(
+    sessionId: string,
+    message: string,
+    attachmentIds: string[] = [],
+  ): Promise<void> {
+    const parts = [
+      ...(message ? [{ type: 'text' as const, text: message }] : []),
+      ...(
+        await this.validateAttachments(sessionId, attachmentIds).then((result) => {
+          if (result.ok) return result.attachedFiles;
+          log.warn(
+            { sessionId, error: result.error },
+            'queued attachments are no longer valid, persisting text only',
+          );
+          return [];
+        })
+      ).map((file) => ({
+        type: 'file' as const,
+        id: file.id,
+        mediaType: file.mediaType,
+      })),
+    ];
+    const hasFiles = parts.some((part) => part.type === 'file');
+    await this.options.messageRepository.create({
+      id: randomUUID(),
+      sessionId,
+      role: 'user',
+      content: message,
+      ...(hasFiles ? { parts: parts as unknown as NewMessage['parts'] } : {}),
     });
   }
 
@@ -471,13 +641,20 @@ export class ChatService {
    * after a user approves a tool call.
    */
   private async executeToolByName(
+    sessionId: string,
     name: string,
     input: unknown,
     toolCallId: string,
   ): Promise<unknown> {
     const { toolExecutor, memoryTools, prototypeTools } = this.options;
+    if (toolExecutor?.isToolCallDenied?.(name, input)) {
+      log.warn({ sessionId, tool: name }, 'tool call denied by denyTools rule');
+      return { error: 'Herramienta denegada por regla de seguridad (denyTools)' };
+    }
     const enabledTools = (await toolExecutor?.getEnabledTools()) ?? {};
-    const tool = enabledTools[name] ?? memoryTools?.[name] ?? prototypeTools?.[name];
+    const sessionTools = this.options.sessionToolsFactory?.(sessionId) ?? {};
+    const tool =
+      enabledTools[name] ?? memoryTools?.[name] ?? prototypeTools?.[name] ?? sessionTools[name];
     if (!tool) {
       throw new Error(`Tool "${name}" not found`);
     }
@@ -588,6 +765,7 @@ export class ChatService {
         let output: unknown;
         try {
           output = await this.executeToolByName(
+            sessionId,
             approval.toolName,
             approval.input,
             approval.toolCallId,
@@ -659,9 +837,12 @@ export class ChatService {
     });
   }
 
-  private async buildContext(
-    sessionId: string,
-  ): Promise<{ system: string; messages: ModelMessage[]; hasImages: boolean }> {
+  private async buildContext(sessionId: string): Promise<{
+    system: string;
+    messages: ModelMessage[];
+    hasImages: boolean;
+    modelOverride: string | null;
+  }> {
     const {
       messageRepository,
       sessionRepository,
@@ -703,7 +884,12 @@ export class ChatService {
           (part as { type?: unknown }).type === 'image',
       );
 
-    return { system: systemParts.join('\n\n'), messages: coreMessages, hasImages };
+    return {
+      system: systemParts.join('\n\n'),
+      messages: coreMessages,
+      hasImages,
+      modelOverride: session?.modelOverride ?? null,
+    };
   }
 
   private async executeRunInBackground(
@@ -718,54 +904,122 @@ export class ChatService {
 
     let doneReason: DoneReason = 'complete';
     let pendingCount = 0;
-    let responseMessages: PromiseLike<ModelMessage[]> | undefined;
+    let firstTurn = true;
 
-    try {
-      if (options.runTitleAndCompaction) {
-        void this.options.titleGenerator
-          ?.generateAndUpdate(sessionId, options.userMessage ?? '')
-          .catch((err) => log.error({ err, sessionId }, 'title generation failed'));
-        await this.options.compactionService?.checkAndCompact(sessionId);
-      }
+    while (true) {
+      let responseMessages: PromiseLike<ModelMessage[]> | undefined;
+      let emittedFiles: Array<{ id: string; mediaType: string }> = [];
+      let totalUsage: PromiseLike<UsageLike> | undefined;
+      let modelId = this.options.modelId;
+      doneReason = 'complete';
+      pendingCount = 0;
 
-      const context = await this.buildContext(sessionId);
-      const runResult = await this.runStream(sessionId, context, run);
-      responseMessages = runResult.responseMessages;
-      pendingCount = runResult.pendingCount;
-      doneReason = runResult.doneReason;
+      try {
+        if (firstTurn && options.runTitleAndCompaction) {
+          void this.options.titleGenerator
+            ?.generateAndUpdate(sessionId, options.userMessage ?? '')
+            .catch((err) => log.error({ err, sessionId }, 'title generation failed'));
+          await this.options.compactionService?.checkAndCompact(sessionId);
+        }
 
-      if (run.abortController.signal.aborted) {
-        doneReason = 'cancelled';
-        void Promise.resolve(responseMessages).catch(() => {});
-        await this.sanitizeHangingToolCalls(sessionId, this.options.messageRepository).catch(
-          (err) => log.warn({ err, sessionId }, 'failed to sanitize hanging calls after cancel'),
-        );
-      } else if (doneReason === 'error') {
-        // Do not block the done frame waiting 10s for responseMessages when
-        // the provider errored or timed out. Attach a catch so a rejecting
-        // SDK promise never becomes an UnhandledPromiseRejection.
-        void Promise.resolve(responseMessages).catch(() => {});
-      } else {
+        const context = await this.buildContext(sessionId);
+        const runResult = await this.runStream(sessionId, context, run);
+        responseMessages = runResult.responseMessages;
+        emittedFiles = runResult.emittedFiles;
+        pendingCount = runResult.pendingCount;
+        doneReason = runResult.doneReason;
+        totalUsage = runResult.totalUsage;
+        modelId = runResult.modelId;
+
+        if (run.abortController.signal.aborted) {
+          if (run.abortController.signal.reason === 'user_redirected') {
+            void Promise.resolve(responseMessages).catch(() => {});
+            await this.denyAllPendingApprovals(
+              sessionId,
+              this.options.approvalRepository,
+              this.options.messageRepository,
+            ).catch((err) => log.warn({ err, sessionId }, 'failed to deny approvals on redirect'));
+            await this.sanitizeHangingToolCalls(sessionId, this.options.messageRepository).catch(
+              (err) =>
+                log.warn({ err, sessionId }, 'failed to sanitize hanging calls after redirect'),
+            );
+            const nextItem = this.runManager.shiftQueue(sessionId);
+            if (nextItem && (await this.prepareNextQueuedTurn(sessionId, nextItem))) {
+              firstTurn = false;
+              continue;
+            }
+            doneReason = 'cancelled';
+            break;
+          }
+          doneReason = 'cancelled';
+          void Promise.resolve(responseMessages).catch(() => {});
+          await this.sanitizeHangingToolCalls(sessionId, this.options.messageRepository).catch(
+            (err) => log.warn({ err, sessionId }, 'failed to sanitize hanging calls after cancel'),
+          );
+          break;
+        } else if (doneReason === 'error') {
+          // Do not block the done frame waiting 10s for responseMessages when
+          // the provider errored or timed out. Attach a catch so a rejecting
+          // SDK promise never becomes an UnhandledPromiseRejection.
+          void Promise.resolve(responseMessages).catch(() => {});
+          break;
+        }
+
         log.info('runStream completed, persisting response before done');
         await this.persistResponseMessagesBeforeDone(sessionId, {
-          responseMessages,
-          emittedFiles: runResult.emittedFiles,
+          responseMessages: responseMessages as PromiseLike<ModelMessage[]>,
+          emittedFiles,
         });
-      }
-    } catch (error) {
-      if (run.abortController.signal.aborted) {
-        doneReason = 'cancelled';
-        if (responseMessages) void Promise.resolve(responseMessages).catch(() => {});
-        await this.sanitizeHangingToolCalls(sessionId, this.options.messageRepository).catch(
-          (err) => log.warn({ err, sessionId }, 'failed to sanitize hanging calls after cancel'),
-        );
-      } else {
+        await this.recordUsage(sessionId, totalUsage, modelId);
+
+        if (doneReason === 'awaiting-approval') {
+          break;
+        }
+
+        const nextItem = this.runManager.shiftQueue(sessionId);
+        if (!nextItem) {
+          break;
+        }
+        if (!(await this.prepareNextQueuedTurn(sessionId, nextItem))) {
+          doneReason = 'cancelled';
+          break;
+        }
+        firstTurn = false;
+        continue;
+      } catch (error) {
+        if (run.abortController.signal.aborted) {
+          if (responseMessages) void Promise.resolve(responseMessages).catch(() => {});
+          if (run.abortController.signal.reason === 'user_redirected') {
+            await this.denyAllPendingApprovals(
+              sessionId,
+              this.options.approvalRepository,
+              this.options.messageRepository,
+            ).catch((err) => log.warn({ err, sessionId }, 'failed to deny approvals on redirect'));
+            await this.sanitizeHangingToolCalls(sessionId, this.options.messageRepository).catch(
+              (err) =>
+                log.warn({ err, sessionId }, 'failed to sanitize hanging calls after redirect'),
+            );
+            const nextItem = this.runManager.shiftQueue(sessionId);
+            if (nextItem && (await this.prepareNextQueuedTurn(sessionId, nextItem))) {
+              firstTurn = false;
+              continue;
+            }
+          } else {
+            await this.sanitizeHangingToolCalls(sessionId, this.options.messageRepository).catch(
+              (err) =>
+                log.warn({ err, sessionId }, 'failed to sanitize hanging calls after cancel'),
+            );
+          }
+          doneReason = 'cancelled';
+          break;
+        }
         doneReason = 'error';
         log.error({ err: error }, 'stream failed');
         this.runManager.emitFrame(sessionId, 'error', {
           message: formatSafeStreamError(error),
         });
         if (responseMessages) void Promise.resolve(responseMessages).catch(() => {});
+        break;
       }
     }
 
@@ -777,6 +1031,67 @@ export class ChatService {
 
     if (notifyOnFinish && doneReason !== 'cancelled' && this.options.onRunNotifyFinish) {
       void this.notifyRunFinished(sessionId, doneReason, accumulatedText);
+    }
+  }
+
+  private async prepareNextQueuedTurn(sessionId: string, item: QueuedMessage): Promise<boolean> {
+    await this.persistUserMessage(sessionId, item.message, item.attachmentIds);
+    if (!this.runManager.resetAbortForNextTurn(sessionId)) {
+      return false;
+    }
+    this.runManager.emitFrame(sessionId, 'queued-message-started', {
+      id: item.id,
+      message: item.message,
+      attachmentIds: item.attachmentIds,
+    });
+    return true;
+  }
+
+  private async resolveTotalUsage(
+    totalUsage: PromiseLike<UsageLike> | undefined,
+  ): Promise<UsageLike | undefined> {
+    if (!totalUsage) return undefined;
+    let timeoutHandle: ReturnType<typeof setTimeout> | undefined;
+    try {
+      return await Promise.race<UsageLike | undefined>([
+        Promise.resolve(totalUsage).catch(() => undefined),
+        new Promise<undefined>((resolve) => {
+          timeoutHandle = setTimeout(() => resolve(undefined), USAGE_RESOLVE_TIMEOUT_MS);
+        }),
+      ]);
+    } finally {
+      if (timeoutHandle) clearTimeout(timeoutHandle);
+    }
+  }
+
+  private async recordUsage(
+    sessionId: string,
+    totalUsage: PromiseLike<UsageLike> | undefined,
+    modelId: string,
+  ): Promise<void> {
+    const usage = await this.resolveTotalUsage(totalUsage);
+    if (!usage) return;
+    const inputTokens =
+      typeof usage.inputTokens === 'number' && Number.isFinite(usage.inputTokens)
+        ? Math.max(0, Math.floor(usage.inputTokens))
+        : 0;
+    const outputTokens =
+      typeof usage.outputTokens === 'number' && Number.isFinite(usage.outputTokens)
+        ? Math.max(0, Math.floor(usage.outputTokens))
+        : 0;
+    if (inputTokens <= 0 && outputTokens <= 0) return;
+    try {
+      await this.options.sessionRepository.incrementTokens(sessionId, inputTokens, outputTokens);
+      const session = await this.options.sessionRepository.getById(sessionId);
+      this.runManager.emitFrame(sessionId, 'usage', {
+        inputTokens,
+        outputTokens,
+        totalInputTokens: session?.totalInputTokens ?? inputTokens,
+        totalOutputTokens: session?.totalOutputTokens ?? outputTokens,
+        modelId,
+      });
+    } catch (err) {
+      log.warn({ err, sessionId }, 'failed to persist token usage');
     }
   }
 
@@ -835,13 +1150,20 @@ export class ChatService {
 
   private async runStream(
     sessionId: string,
-    context: { system: string; messages: ModelMessage[]; hasImages: boolean },
+    context: {
+      system: string;
+      messages: ModelMessage[];
+      hasImages: boolean;
+      modelOverride?: string | null;
+    },
     run: ActiveRun,
   ): Promise<{
     responseMessages: PromiseLike<ModelMessage[]>;
     emittedFiles: Array<{ id: string; mediaType: string }>;
     doneReason: 'awaiting-approval' | 'complete' | 'error';
     pendingCount: number;
+    totalUsage: PromiseLike<UsageLike> | undefined;
+    modelId: string;
   }> {
     const {
       toolExecutor,
@@ -855,17 +1177,45 @@ export class ChatService {
 
     let provider = this.options.provider;
     let modelId = this.options.modelId;
-    if (context.hasImages) {
+    const sessionModel = this.options.resolveSessionModel?.({
+      modelOverride: context.modelOverride ?? null,
+      hasImages: context.hasImages,
+    });
+    if (sessionModel) {
+      provider = sessionModel.provider;
+      modelId = sessionModel.modelId;
+    } else if (context.hasImages) {
       const resolved = this.options.resolveModel?.('vision') ?? { provider, modelId };
       provider = resolved.provider;
       modelId = resolved.modelId;
     }
 
-    const mcpTools = (await toolExecutor?.getEnabledTools()) ?? {};
+    const rawMcpTools = (await toolExecutor?.getEnabledTools()) ?? {};
+    const mcpTools: Record<string, Tool> = {};
+    for (const [toolName, tool] of Object.entries(rawMcpTools)) {
+      const executable = tool as unknown as ExecutableTool;
+      const rawExecute = executable.execute;
+      if (typeof rawExecute !== 'function') {
+        mcpTools[toolName] = tool;
+        continue;
+      }
+      mcpTools[toolName] = {
+        ...tool,
+        execute: async (input: unknown, options?: unknown) => {
+          if (toolExecutor?.isToolCallDenied?.(toolName, input)) {
+            log.warn({ sessionId, tool: toolName }, 'tool execution blocked by denyTools rule');
+            return { error: 'Herramienta denegada por regla de seguridad (denyTools)' };
+          }
+          return await rawExecute.call(tool, input, options);
+        },
+      } as unknown as Tool;
+    }
+    const sessionTools = this.options.sessionToolsFactory?.(sessionId) ?? {};
     const tools: Record<string, Tool> = {
       ...mcpTools,
       ...(memoryTools ?? {}),
       ...(prototypeTools ?? {}),
+      ...sessionTools,
       ...(extraTools ?? {}),
     };
     const toolsNames = Object.keys(tools);
@@ -885,8 +1235,15 @@ export class ChatService {
       abortSignal: run.abortController.signal,
       stopWhen: isStepCount(getMaxToolSteps()),
       toolApproval: ({ toolCall }) => {
+        if (toolExecutor?.isToolCallDenied?.(toolCall.toolName, toolCall.input)) {
+          log.debug(
+            { tool: toolCall.toolName },
+            'auto-approving denied tool call so wrapper returns controlled error',
+          );
+          return 'approved';
+        }
         if (
-          toolExecutor?.isToolReadOnly(toolCall.toolName) ||
+          toolExecutor?.isToolReadOnly(toolCall.toolName, toolCall.input) ||
           readOnlyToolNames?.has(toolCall.toolName)
         ) {
           log.debug({ tool: toolCall.toolName }, 'auto-approving read-only tool');
@@ -938,6 +1295,7 @@ export class ChatService {
         log.error({ err: error }, 'stream error');
       },
     });
+    const totalUsage = (result as { totalUsage?: PromiseLike<UsageLike> }).totalUsage;
 
     const pendingApprovals: Array<{
       id: string;
@@ -1071,6 +1429,8 @@ export class ChatService {
       emittedFiles,
       doneReason,
       pendingCount: pendingApprovals.length,
+      totalUsage,
+      modelId,
     };
   }
 
@@ -1269,11 +1629,13 @@ export class ChatService {
       id: f.id,
       mediaType: f.mediaType,
     }));
+    let persistedAssistant = false;
 
     for (const [index, msg] of responseMessages.entries()) {
       const id = randomUUID();
 
       if (msg.role === 'assistant') {
+        persistedAssistant = true;
         const parts = Array.isArray(msg.content) ? msg.content : undefined;
         const text = typeof msg.content === 'string' ? msg.content : extractText(parts);
         const toolCalls = parts?.filter((p) => p.type === 'tool-call');
@@ -1318,6 +1680,12 @@ export class ChatService {
       }
 
       log.warn({ role: msg.role }, 'unexpected response message role, skipping persistence');
+    }
+
+    if (persistedAssistant) {
+      await this.options.sessionRepository.update(sessionId, {
+        lastAssistantMessageAt: new Date(),
+      });
     }
   }
 

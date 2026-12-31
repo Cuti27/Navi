@@ -26,8 +26,19 @@ const SttStatusSchema = z
     enabled: z.boolean(),
     model: z.string().nullable(),
     acceptsRawAudio: z.boolean(),
+    vocabularyCount: z.number().optional(),
   })
   .openapi('SttStatus');
+
+const SelectableModelSchema = z
+  .object({
+    id: z.string(),
+    provider: z.string(),
+    model: z.string(),
+    label: z.string(),
+    role: z.enum(['assistant', 'coder', 'vision']).optional(),
+  })
+  .openapi('SelectableModel');
 
 const NtfyStatusSchema = z
   .object({
@@ -44,6 +55,7 @@ const ProvidersStatusSchema = z
     vision: CoderProviderStatusSchema,
     fallback: ProviderStatusSchema.nullable(),
     supportedProviders: z.array(z.string()),
+    selectableModels: z.array(SelectableModelSchema).optional(),
     stt: SttStatusSchema.optional(),
     ntfy: NtfyStatusSchema.optional(),
   })

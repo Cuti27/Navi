@@ -1,11 +1,12 @@
 import type { DB } from '../client.js';
 import { files } from '../schema.js';
-import { eq } from 'drizzle-orm';
+import { desc, eq } from 'drizzle-orm';
 import type { File, NewFile } from '../schema.js';
 
 export interface FileRepository {
   create(input: NewFile): Promise<File>;
   getById(id: string): Promise<File | undefined>;
+  listBySession?(sessionId: string): Promise<File[]>;
 }
 
 export class DrizzleFileRepository implements FileRepository {
@@ -25,5 +26,12 @@ export class DrizzleFileRepository implements FileRepository {
       where: eq(files.id, id),
     });
     return result;
+  }
+
+  async listBySession(sessionId: string): Promise<File[]> {
+    return this.db.query.files.findMany({
+      where: eq(files.sessionId, sessionId),
+      orderBy: [desc(files.createdAt)],
+    });
   }
 }

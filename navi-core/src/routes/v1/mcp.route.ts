@@ -3,6 +3,12 @@ import type { ToolExecutor } from '../../mcp/tool-executor.js';
 
 const ServiceStatusSchema = z.enum(['connecting', 'connected', 'error', 'disabled']);
 
+const ActiveServiceRulesSchema = z.object({
+  allowTools: z.array(z.string()),
+  denyTools: z.array(z.string()),
+  autoApproveTools: z.array(z.string()),
+});
+
 const ActiveServiceSchema = z
   .object({
     name: z.string(),
@@ -10,6 +16,7 @@ const ActiveServiceSchema = z
     status: ServiceStatusSchema,
     tools: z.array(z.string()),
     error: z.string().optional(),
+    rules: ActiveServiceRulesSchema.optional(),
   })
   .openapi('ActiveService');
 

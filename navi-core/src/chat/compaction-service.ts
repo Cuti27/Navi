@@ -16,6 +16,23 @@ export interface CompactionServiceOptions {
 
 const log = getLogger('chat:compaction');
 
+/**
+ * Prunes long tool outputs before feeding them to the summarizer, keeping a
+ * head and tail slice so headers and trailing error/result messages survive.
+ */
+export function pruneToolOutput(text: string, maxChars = 1200): string {
+  if (maxChars <= 0) return '';
+  if (text.length <= maxChars) return text;
+
+  const headLength = Math.floor(maxChars * 0.6);
+  const tailLength = maxChars - headLength;
+  const omitted = text.length - headLength - tailLength;
+  const head = text.slice(0, headLength);
+  const tail = tailLength > 0 ? text.slice(text.length - tailLength) : '';
+
+  return `${head}\n…[omitidos ${omitted} caracteres]…\n${tail}`;
+}
+
 export class CompactionService {
   private readonly options: CompactionServiceOptions;
 
@@ -94,11 +111,17 @@ export class CompactionService {
 
     log.info({ sessionId, count: messagesToCompact.length }, 'compacting session messages');
 
-    const summary = await this.summarize(sessionId, session.contextSummary, messagesToCompact);
+    const summary = await this.summarize(
+      sessionId,
+      session.contextSummary,
+      messagesToCompact,
+      session.compactionCheckpoint,
+    );
 
     await sessionRepository.update(sessionId, {
       contextSummary: summary,
       lastCompactedMessageId: lastCompactedMessage.id,
+      compactionCheckpoint: null,
     });
 
     log.info(
@@ -111,14 +134,19 @@ export class CompactionService {
     sessionId: string,
     previousSummary: string | null,
     messages: Message[],
+    checkpoint?: string | null,
   ): Promise<string> {
     const formattedMessages = messages
       .map((m) => {
         const role = m.role === 'tool' ? 'tool' : m.role;
         const prefix = role.toUpperCase();
-        return `[${prefix}] ${m.content.slice(0, 2000)}`;
+        const content =
+          m.role === 'tool' ? pruneToolOutput(m.content, 1200) : m.content.slice(0, 2000);
+        return `[${prefix}] ${content}`;
       })
       .join('\n---\n');
+
+    const trimmedCheckpoint = checkpoint?.trim();
 
     const prompt = [
       'Resume la siguiente conversación entre un usuario y su asistente Navi. ' +
@@ -128,6 +156,7 @@ export class CompactionService {
         ? '## Resumen anterior\n' + previousSummary
         : '## Resumen anterior\n(ninguno)',
       '',
+      ...(trimmedCheckpoint ? ['## Checkpoint explícito del agente', trimmedCheckpoint, ''] : []),
       '## Mensajes a incorporar',
       formattedMessages,
       '',

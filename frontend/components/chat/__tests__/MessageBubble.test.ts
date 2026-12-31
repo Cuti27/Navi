@@ -122,4 +122,78 @@ describe('MessageBubble', () => {
     expect(img.exists()).toBe(true);
     expect(img.attributes('src')).toBe('blob:mock-url');
   });
+
+  it('renders UI feedback blocks as a compact Precision CAD chip', async () => {
+    const content = [
+      '[UI feedback · panel-sensores]',
+      'Página: /p/panel-sensores/token/',
+      'Elemento: button#guardar.primary',
+      'Selector: button#guardar',
+      'Texto: "Guardar cambios"',
+      'Cambio: Cambiar color a azul',
+    ].join('\n');
+    const wrapper = await mountSuspended(MessageBubble, {
+      props: { message: { id: '10', role: 'user', content } },
+    });
+
+    const chip = wrapper.find('[data-testid="ui-feedback-chip"]');
+    expect(chip.exists()).toBe(true);
+    expect(chip.text()).toContain('UI FEEDBACK');
+    expect(chip.text()).toContain('panel-sensores');
+    expect(chip.text()).toContain('Página');
+    expect(chip.text()).toContain('/p/panel-sensores/token/');
+    expect(chip.text()).toContain('Elemento');
+    expect(chip.text()).toContain('button#guardar.primary');
+    expect(chip.text()).toContain('Selector');
+    expect(chip.text()).toContain('button#guardar');
+    expect(chip.text()).toContain('Cambio');
+    expect(chip.text()).toContain('Cambiar color a azul');
+
+    const details = chip.find('details');
+    expect(details.exists()).toBe(true);
+    expect(details.find('pre').text()).toContain('[UI feedback · panel-sensores]');
+    expect(details.find('pre').text()).toContain('Texto: "Guardar cambios"');
+  });
+
+  it('keeps normal user messages as plain paragraphs', async () => {
+    const wrapper = await mountSuspended(MessageBubble, {
+      props: {
+        message: { id: '11', role: 'user', content: 'Mensaje normal sin bloque' },
+      },
+    });
+
+    expect(wrapper.find('[data-testid="ui-feedback-chip"]').exists()).toBe(false);
+    expect(wrapper.find('p').text()).toBe('Mensaje normal sin bloque');
+  });
+
+  it('shows rewind button for user messages when canRewind and emits rewind', async () => {
+    const wrapper = await mountSuspended(MessageBubble, {
+      props: {
+        message: { id: 'msg-42', role: 'user', content: 'Hola' },
+        canRewind: true,
+      },
+    });
+
+    const button = wrapper.find('[data-testid="rewind-button"]');
+    expect(button.exists()).toBe(true);
+    expect(button.attributes('aria-label')).toBe('Bifurcar desde aquí');
+
+    await button.trigger('click');
+    expect(wrapper.emitted('rewind')).toEqual([['msg-42']]);
+  });
+
+  it('hides rewind button without canRewind or on assistant messages', async () => {
+    const userWrapper = await mountSuspended(MessageBubble, {
+      props: { message: { id: 'msg-1', role: 'user', content: 'Hola' } },
+    });
+    expect(userWrapper.find('[data-testid="rewind-button"]').exists()).toBe(false);
+
+    const assistantWrapper = await mountSuspended(MessageBubble, {
+      props: {
+        message: { id: 'msg-2', role: 'assistant', content: 'Respuesta' },
+        canRewind: true,
+      },
+    });
+    expect(assistantWrapper.find('[data-testid="rewind-button"]').exists()).toBe(false);
+  });
 });

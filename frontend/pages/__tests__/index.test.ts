@@ -2,8 +2,9 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { setActivePinia, createPinia } from 'pinia';
 import { mountSuspended } from '@nuxt/test-utils/runtime';
 import { flushPromises } from '@vue/test-utils';
+import { nextTick } from 'vue';
 import { useAgentStore } from '~/stores/agent';
-import type { Session } from '~/lib/types';
+import type { ForYouResponse, Session } from '~/lib/types';
 import { createSseResponse } from '../../test/factories';
 
 vi.stubGlobal('useRuntimeConfig', () => ({
@@ -18,6 +19,7 @@ const mockApi = vi.hoisted(() => ({
   createSession: vi.fn(),
   deleteSession: vi.fn(),
   openSessionsEvents: vi.fn(),
+  getForYou: vi.fn(),
 }));
 
 vi.mock('../../composables/useNaviApi', () => ({
@@ -38,6 +40,15 @@ function buildSession(overrides: Partial<Session> = {}): Session {
   };
 }
 
+function buildForYou(total = 0): ForYouResponse {
+  return {
+    approvals: [],
+    questions: [],
+    unreadSessions: [],
+    counts: { approvals: 0, questions: 0, unreadSessions: 0, total },
+  };
+}
+
 describe('index page', () => {
   beforeEach(() => {
     setActivePinia(createPinia());
@@ -46,6 +57,7 @@ describe('index page', () => {
     mockApi.createSession.mockResolvedValue({ id: 'new-id', title: 'New Chat' });
     mockApi.deleteSession.mockResolvedValue(undefined);
     mockApi.openSessionsEvents.mockResolvedValue(undefined);
+    mockApi.getForYou.mockResolvedValue(buildForYou(0));
   });
 
   it('renders Navi and sessions columns with responsive classes', async () => {
@@ -185,5 +197,155 @@ describe('index page', () => {
     expect(receivedSignal?.aborted).toBe(false);
     wrapper.unmount();
     expect(receivedSignal?.aborted).toBe(true);
+  });
+
+  it('renders search, for-you with badge and schedules links in the header', async () => {
+    mockApi.getForYou.mockResolvedValue(buildForYou(4));
+
+    const { default: IndexPage } = await import('../../pages/index.vue');
+    const wrapper = await mountSuspended(IndexPage);
+    await flushPromises();
+
+    const searchButton = wrapper.find('[data-testid="open-search-button"]');
+    expect(searchButton.exists()).toBe(true);
+    expect(searchButton.attributes('aria-label')).toBe('Buscar');
+
+    const forYouLink = wrapper.find('[data-testid="for-you-link"]');
+    expect(forYouLink.exists()).toBe(true);
+    expect(forYouLink.attributes('href')).toBe('/for-you');
+    expect(wrapper.find('[data-testid="for-you-badge"]').text()).toBe('4');
+
+    const schedulesLink = wrapper.find('[data-testid="schedules-link"]');
+    expect(schedulesLink.exists()).toBe(true);
+    expect(schedulesLink.attributes('href')).toBe('/schedules');
+
+    expect(wrapper.find('a[href="/prototypes"]').exists()).toBe(true);
+    expect(wrapper.find('a[href="/status"]').exists()).toBe(true);
+    expect(wrapper.text()).toContain('Nueva');
+  });
+
+  it('shows the attention banner only when there are pending items', async () => {
+    mockApi.getForYou.mockResolvedValue(buildForYou(2));
+
+    const { default: IndexPage } = await import('../../pages/index.vue');
+    const wrapper = await mountSuspended(IndexPage);
+    await flushPromises();
+
+    const banner = wrapper.find('[data-testid="attention-banner"]');
+    expect(banner.exists()).toBe(true);
+    expect(banner.attributes('href')).toBe('/for-you');
+    expect(banner.text()).toContain('Requiere atención');
+    wrapper.unmount();
+
+    mockApi.getForYou.mockResolvedValue(buildForYou(0));
+    const emptyWrapper = await mountSuspended(IndexPage);
+    await flushPromises();
+    expect(emptyWrapper.find('[data-testid="attention-banner"]').exists()).toBe(false);
+  });
+
+  it('opens the global search modal from the button and with Cmd/Ctrl+K', async () => {
+    const { default: IndexPage } = await import('../../pages/index.vue');
+    const wrapper = await mountSuspended(IndexPage);
+    await flushPromises();
+
+    expect(wrapper.find('[data-testid="global-search-modal"]').exists()).toBe(false);
+
+    await wrapper.find('[data-testid="open-search-button"]').trigger('click');
+    await nextTick();
+    expect(wrapper.find('[data-testid="global-search-modal"]').exists()).toBe(true);
+
+    await wrapper.find('[data-testid="global-search-close"]').trigger('click');
+    await nextTick();
+    expect(wrapper.find('[data-testid="global-search-modal"]').exists()).toBe(false);
+
+    window.dispatchEvent(
+      new KeyboardEvent('keydown', {
+        key: 'k',
+        metaKey: true,
+        bubbles: true,
+        cancelable: true,
+      }),
+    );
+    await nextTick();
+    expect(wrapper.find('[data-testid="global-search-modal"]').exists()).toBe(true);
+
+    await wrapper.find('[data-testid="global-search-close"]').trigger('click');
+    await nextTick();
+
+    window.dispatchEvent(
+      new KeyboardEvent('keydown', {
+        key: 'k',
+        ctrlKey: true,
+        bubbles: true,
+        cancelable: true,
+      }),
+    );
+    await nextTick();
+    expect(wrapper.find('[data-testid="global-search-modal"]').exists()).toBe(true);
+
+    wrapper.unmount();
+    window.dispatchEvent(
+      new KeyboardEvent('keydown', {
+        key: 'k',
+        metaKey: true,
+        bubbles: true,
+        cancelable: true,
+      }),
+    );
+    await nextTick();
+    expect(document.querySelector('[data-testid="global-search-modal"]')).toBeNull();
+  });
+
+  it('applies unread and openQuestionsCount from SSE snapshot updates', async () => {
+    mockApi.getSessions.mockResolvedValue([buildSession()]);
+    mockApi.openSessionsEvents.mockResolvedValue(
+      createSseResponse([
+        {
+          event: 'snapshot',
+          data: JSON.stringify([
+            {
+              sessionId: 's1',
+              unread: true,
+              openQuestionsCount: 2,
+            },
+          ]),
+        },
+      ]),
+    );
+
+    const { default: IndexPage } = await import('../../pages/index.vue');
+    const wrapper = await mountSuspended(IndexPage);
+    await flushPromises();
+
+    await vi.waitFor(() => {
+      expect(wrapper.find('[data-testid="session-unread-badge"]').exists()).toBe(true);
+      expect(wrapper.find('[data-testid="session-question-badge"]').exists()).toBe(true);
+    });
+  });
+
+  it('applies unread and openQuestionsCount from SSE session-status updates', async () => {
+    mockApi.getSessions.mockResolvedValue([buildSession()]);
+    mockApi.openSessionsEvents.mockResolvedValue(
+      createSseResponse([
+        {
+          event: 'session-status',
+          data: JSON.stringify({
+            sessionId: 's1',
+            runState: 'idle',
+            unread: true,
+            openQuestionsCount: 1,
+          }),
+        },
+      ]),
+    );
+
+    const { default: IndexPage } = await import('../../pages/index.vue');
+    const wrapper = await mountSuspended(IndexPage);
+    await flushPromises();
+
+    await vi.waitFor(() => {
+      expect(wrapper.find('[data-testid="session-unread-badge"]').exists()).toBe(true);
+      expect(wrapper.find('[data-testid="session-question-badge"]').exists()).toBe(true);
+    });
   });
 });

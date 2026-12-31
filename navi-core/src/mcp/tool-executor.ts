@@ -37,5 +37,10 @@ export interface ToolExecutor {
    * Returns true if the tool is considered read-only and can be auto-approved.
    * Falls back to false if the tool is not known.
    */
-  isToolReadOnly(name: string): boolean;
+  isToolReadOnly(name: string, input?: unknown): boolean;
+
+  /**
+   * Returns true when a concrete tool call is denied by configuration.
+   */
+  isToolCallDenied?(name: string, input?: unknown): boolean;
 }

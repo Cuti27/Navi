@@ -7,6 +7,7 @@ export interface ApprovalRepository {
   create(input: NewToolApproval): Promise<ToolApproval>;
   getById(id: string): Promise<ToolApproval | undefined>;
   listPendingBySession(sessionId: string): Promise<ToolApproval[]>;
+  listAllPending?(): Promise<ToolApproval[]>;
   updateStatus(id: string, status: 'approved' | 'denied', reason?: string): Promise<ToolApproval>;
 }
 
@@ -33,6 +34,13 @@ export class DrizzleApprovalRepository implements ApprovalRepository {
   async listPendingBySession(sessionId: string): Promise<ToolApproval[]> {
     return this.db.query.toolApprovals.findMany({
       where: and(eq(toolApprovals.sessionId, sessionId), eq(toolApprovals.status, 'pending')),
+      orderBy: [desc(toolApprovals.createdAt)],
+    });
+  }
+
+  async listAllPending(): Promise<ToolApproval[]> {
+    return this.db.query.toolApprovals.findMany({
+      where: eq(toolApprovals.status, 'pending'),
       orderBy: [desc(toolApprovals.createdAt)],
     });
   }

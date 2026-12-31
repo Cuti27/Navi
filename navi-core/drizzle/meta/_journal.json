@@ -36,6 +36,13 @@
       "when": 1798548856973,
       "tag": "0004_natural_ego",
       "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "6",
+      "when": 1798732207136,
+      "tag": "0005_white_sumo",
+      "breakpoints": true
     }
   ]
 }

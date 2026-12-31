@@ -1,6 +1,9 @@
 import type {
   ActiveRunSnapshot,
   ApprovalSubmission,
+  CreateScheduleInput,
+  ForYouResponse,
+  GlobalSearchResult,
   McpService,
   McpTool,
   Message,
@@ -9,8 +12,16 @@ import type {
   PrototypeSummary,
   PreviewTokenResponse,
   ProvidersStatus,
+  QueuedMessage,
+  RewindResponse,
+  ScheduledTask,
   Session,
+  SessionArtifactsResponse,
+  SkillDocument,
+  SkillSummary,
+  UpdateScheduleInput,
   UploadedFile,
+  UserQuestion,
 } from '~/lib/types';
 
 const AUDIO_FILE_NAME_BY_MIME: Record<string, string> = {
@@ -61,11 +72,15 @@ export function useNaviApi() {
     );
   }
 
-  async function updateSession(id: string, title: string): Promise<Session> {
+  async function updateSession(
+    id: string,
+    data: string | { title?: string; modelOverride?: string | null },
+  ): Promise<Session> {
+    const body = typeof data === 'string' ? { title: data } : data;
     return $fetch<Session>(`/sessions/${id}`, {
       baseURL,
       method: 'PATCH',
-      body: { title },
+      body,
       headers: authHeaders(),
     });
   }
@@ -318,6 +333,216 @@ export function useNaviApi() {
     return response.blob();
   }
 
+  async function getForYou(): Promise<ForYouResponse> {
+    return $fetch<ForYouResponse>('/for-you', {
+      baseURL,
+      headers: authHeaders(),
+    });
+  }
+
+  async function getSessionQuestions(
+    sessionId: string,
+    status?: UserQuestion['status'],
+  ): Promise<UserQuestion[]> {
+    return $fetch<UserQuestion[]>(`/sessions/${sessionId}/questions`, {
+      baseURL,
+      headers: authHeaders(),
+      ...(status ? { query: { status } } : {}),
+    });
+  }
+
+  async function answerQuestion(
+    questionId: string,
+    body: { selectedOptionId?: string; answerText?: string; continueInBackground?: boolean },
+  ): Promise<{ question: UserQuestion; formattedReply: string; continued: boolean }> {
+    return $fetch<{ question: UserQuestion; formattedReply: string; continued: boolean }>(
+      `/questions/${encodeURIComponent(questionId)}/answer`,
+      {
+        baseURL,
+        method: 'POST',
+        body,
+        headers: authHeaders(),
+      },
+    );
+  }
+
+  async function dismissQuestion(questionId: string): Promise<{ question: UserQuestion }> {
+    return $fetch<{ question: UserQuestion }>(
+      `/questions/${encodeURIComponent(questionId)}/dismiss`,
+      {
+        baseURL,
+        method: 'POST',
+        headers: authHeaders(),
+      },
+    );
+  }
+
+  async function markSessionRead(
+    sessionId: string,
+  ): Promise<{ sessionId: string; lastReadAt: string }> {
+    return $fetch<{ sessionId: string; lastReadAt: string }>(`/sessions/${sessionId}/mark-read`, {
+      baseURL,
+      method: 'POST',
+      headers: authHeaders(),
+    });
+  }
+
+  async function getSessionArtifacts(sessionId: string): Promise<SessionArtifactsResponse> {
+    return $fetch<SessionArtifactsResponse>(`/sessions/${sessionId}/artifacts`, {
+      baseURL,
+      headers: authHeaders(),
+    });
+  }
+
+  async function getQueue(sessionId: string): Promise<{ items: QueuedMessage[]; count: number }> {
+    return $fetch<{ items: QueuedMessage[]; count: number }>(`/chat/${sessionId}/queue`, {
+      baseURL,
+      headers: authHeaders(),
+    });
+  }
+
+  async function enqueueMessage(
+    sessionId: string,
+    message: string,
+    attachmentIds?: string[],
+  ): Promise<{ item: QueuedMessage; count: number }> {
+    const body: { message: string; attachmentIds?: string[] } = { message };
+    if (attachmentIds && attachmentIds.length > 0) {
+      body.attachmentIds = attachmentIds;
+    }
+    return $fetch<{ item: QueuedMessage; count: number }>(`/chat/${sessionId}/queue`, {
+      baseURL,
+      method: 'POST',
+      body,
+      headers: authHeaders(),
+    });
+  }
+
+  async function redirectRun(
+    sessionId: string,
+    message: string,
+    attachmentIds?: string[],
+  ): Promise<{ item: QueuedMessage }> {
+    const body: { message: string; attachmentIds?: string[] } = { message };
+    if (attachmentIds && attachmentIds.length > 0) {
+      body.attachmentIds = attachmentIds;
+    }
+    return $fetch<{ item: QueuedMessage }>(`/chat/${sessionId}/redirect`, {
+      baseURL,
+      method: 'POST',
+      body,
+      headers: authHeaders(),
+    });
+  }
+
+  async function clearQueue(sessionId: string): Promise<{ cleared: number }> {
+    return $fetch<{ cleared: number }>(`/chat/${sessionId}/queue`, {
+      baseURL,
+      method: 'DELETE',
+      headers: authHeaders(),
+    });
+  }
+
+  async function removeQueuedMessage(
+    sessionId: string,
+    queueId: string,
+  ): Promise<{ removed: boolean }> {
+    return $fetch<{ removed: boolean }>(`/chat/${sessionId}/queue/${encodeURIComponent(queueId)}`, {
+      baseURL,
+      method: 'DELETE',
+      headers: authHeaders(),
+    });
+  }
+
+  async function searchGlobal(
+    query: string,
+    opts?: { limit?: number; sessionId?: string },
+  ): Promise<GlobalSearchResult> {
+    const params: { q: string; limit?: number; sessionId?: string } = { q: query };
+    if (opts?.limit !== undefined) params.limit = opts.limit;
+    if (opts?.sessionId !== undefined) params.sessionId = opts.sessionId;
+    return $fetch<GlobalSearchResult>('/search', {
+      baseURL,
+      query: params,
+      headers: authHeaders(),
+    });
+  }
+
+  async function rewindSession(
+    sessionId: string,
+    body: { messageId: string; title?: string },
+  ): Promise<RewindResponse> {
+    return $fetch<RewindResponse>(`/sessions/${sessionId}/rewind`, {
+      baseURL,
+      method: 'POST',
+      body,
+      headers: authHeaders(),
+    });
+  }
+
+  async function getSkills(): Promise<{ skills: SkillSummary[]; count: number }> {
+    return $fetch<{ skills: SkillSummary[]; count: number }>('/skills', {
+      baseURL,
+      headers: authHeaders(),
+    });
+  }
+
+  async function getSkill(slug: string): Promise<SkillDocument> {
+    return $fetch<SkillDocument>(`/skills/${encodeURIComponent(slug)}`, {
+      baseURL,
+      headers: authHeaders(),
+    });
+  }
+
+  async function reloadSkills(): Promise<{ skills: SkillSummary[]; count: number }> {
+    return $fetch<{ skills: SkillSummary[]; count: number }>('/skills/reload', {
+      baseURL,
+      method: 'POST',
+      headers: authHeaders(),
+    });
+  }
+
+  async function getSchedules(): Promise<ScheduledTask[]> {
+    return $fetch<ScheduledTask[]>('/schedules', {
+      baseURL,
+      headers: authHeaders(),
+    });
+  }
+
+  async function createSchedule(body: CreateScheduleInput): Promise<ScheduledTask> {
+    return $fetch<ScheduledTask>('/schedules', {
+      baseURL,
+      method: 'POST',
+      body,
+      headers: authHeaders(),
+    });
+  }
+
+  async function updateSchedule(id: string, body: UpdateScheduleInput): Promise<ScheduledTask> {
+    return $fetch<ScheduledTask>(`/schedules/${encodeURIComponent(id)}`, {
+      baseURL,
+      method: 'PATCH',
+      body,
+      headers: authHeaders(),
+    });
+  }
+
+  async function deleteSchedule(id: string): Promise<void> {
+    await $fetch<void>(`/schedules/${encodeURIComponent(id)}`, {
+      baseURL,
+      method: 'DELETE',
+      headers: authHeaders(),
+    });
+  }
+
+  async function runScheduleNow(id: string): Promise<ScheduledTask> {
+    return $fetch<ScheduledTask>(`/schedules/${encodeURIComponent(id)}/run-now`, {
+      baseURL,
+      method: 'POST',
+      headers: authHeaders(),
+    });
+  }
+
   return {
     baseURL,
     getSessions,
@@ -346,5 +571,26 @@ export function useNaviApi() {
     setPrototypePin,
     clearPrototypePin,
     downloadPrototypeZip,
+    getForYou,
+    getSessionQuestions,
+    answerQuestion,
+    dismissQuestion,
+    markSessionRead,
+    getSessionArtifacts,
+    getQueue,
+    enqueueMessage,
+    redirectRun,
+    clearQueue,
+    removeQueuedMessage,
+    searchGlobal,
+    rewindSession,
+    getSkills,
+    getSkill,
+    reloadSkills,
+    getSchedules,
+    createSchedule,
+    updateSchedule,
+    deleteSchedule,
+    runScheduleNow,
   };
 }

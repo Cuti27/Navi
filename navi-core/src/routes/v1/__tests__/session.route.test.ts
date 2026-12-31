@@ -10,6 +10,8 @@ import type { TestDb } from '../../../test/setup.js';
 import { buildMessage, buildSession, buildToolApproval } from '../../../test/factories.js';
 import { SessionRunManager } from '../../../chat/session-run-manager.js';
 import type { ApprovalRepository } from '../../../db/repositories/approval.repository.js';
+import type { UserQuestionRepository } from '../../../db/repositories/user-question.repository.js';
+import type { ModelRouter } from '../../../providers/model-router.js';
 import type { ChatService } from '../../../chat/chat-service.js';
 
 async function readUntil(
@@ -45,6 +47,8 @@ describe('createSessionRoute', () => {
       getById: vi.fn(),
       list: vi.fn(),
       update: vi.fn(),
+      incrementTokens: vi.fn(),
+      markRead: vi.fn(),
       delete: vi.fn(),
     };
     messageRepo = {
@@ -70,6 +74,14 @@ describe('createSessionRoute', () => {
       title: 'New chat',
       contextSummary: null,
       lastCompactedMessageId: null,
+      modelOverride: null,
+      totalInputTokens: 0,
+      totalOutputTokens: 0,
+      lastReadAt: null,
+      lastAssistantMessageAt: null,
+      compactionCheckpoint: null,
+      branchParentSessionId: null,
+      branchedFromMessageId: null,
       createdAt: new Date(),
       updatedAt: new Date(),
     };
@@ -92,6 +104,14 @@ describe('createSessionRoute', () => {
       title: 'Nueva conversación',
       contextSummary: null,
       lastCompactedMessageId: null,
+      modelOverride: null,
+      totalInputTokens: 0,
+      totalOutputTokens: 0,
+      lastReadAt: null,
+      lastAssistantMessageAt: null,
+      compactionCheckpoint: null,
+      branchParentSessionId: null,
+      branchedFromMessageId: null,
       createdAt: new Date(),
       updatedAt: new Date(),
     };
@@ -114,6 +134,14 @@ describe('createSessionRoute', () => {
       title: 'Test',
       contextSummary: null,
       lastCompactedMessageId: null,
+      modelOverride: null,
+      totalInputTokens: 0,
+      totalOutputTokens: 0,
+      lastReadAt: null,
+      lastAssistantMessageAt: null,
+      compactionCheckpoint: null,
+      branchParentSessionId: null,
+      branchedFromMessageId: null,
       createdAt: new Date(),
       updatedAt: new Date(),
     });
@@ -139,6 +167,14 @@ describe('createSessionRoute', () => {
       title: 'Old',
       contextSummary: null,
       lastCompactedMessageId: null,
+      modelOverride: null,
+      totalInputTokens: 0,
+      totalOutputTokens: 0,
+      lastReadAt: null,
+      lastAssistantMessageAt: null,
+      compactionCheckpoint: null,
+      branchParentSessionId: null,
+      branchedFromMessageId: null,
       createdAt: new Date(),
       updatedAt: new Date(),
     });
@@ -147,6 +183,14 @@ describe('createSessionRoute', () => {
       title: 'Updated',
       contextSummary: null,
       lastCompactedMessageId: null,
+      modelOverride: null,
+      totalInputTokens: 0,
+      totalOutputTokens: 0,
+      lastReadAt: null,
+      lastAssistantMessageAt: null,
+      compactionCheckpoint: null,
+      branchParentSessionId: null,
+      branchedFromMessageId: null,
       createdAt: new Date(),
       updatedAt: new Date(),
     });
@@ -157,6 +201,7 @@ describe('createSessionRoute', () => {
       body: JSON.stringify({ title: 'Updated' }),
     });
     expect(res.status).toBe(200);
+    expect(sessionRepo.update).toHaveBeenCalledWith(sessionId, { title: 'Updated' });
   });
 
   it('DELETE /sessions/:id deletes session', async () => {
@@ -166,6 +211,14 @@ describe('createSessionRoute', () => {
       title: 'Test',
       contextSummary: null,
       lastCompactedMessageId: null,
+      modelOverride: null,
+      totalInputTokens: 0,
+      totalOutputTokens: 0,
+      lastReadAt: null,
+      lastAssistantMessageAt: null,
+      compactionCheckpoint: null,
+      branchParentSessionId: null,
+      branchedFromMessageId: null,
       createdAt: new Date(),
       updatedAt: new Date(),
     });
@@ -194,6 +247,14 @@ describe('createSessionRoute run state, events and stream', () => {
       title,
       contextSummary: null,
       lastCompactedMessageId: null,
+      modelOverride: null,
+      totalInputTokens: 0,
+      totalOutputTokens: 0,
+      lastReadAt: null,
+      lastAssistantMessageAt: null,
+      compactionCheckpoint: null,
+      branchParentSessionId: null,
+      branchedFromMessageId: null,
       createdAt: new Date(),
       updatedAt: new Date(),
     };
@@ -205,6 +266,8 @@ describe('createSessionRoute run state, events and stream', () => {
       getById: vi.fn(),
       list: vi.fn(),
       update: vi.fn(),
+      incrementTokens: vi.fn(),
+      markRead: vi.fn(),
       delete: vi.fn(),
     };
     messageRepo = {
@@ -338,6 +401,8 @@ describe('createSessionRoute run state, events and stream', () => {
         runState: 'thinking',
         statusMessage: 'Pensando...',
         pendingApprovalsCount: 0,
+        openQuestionsCount: 0,
+        unread: false,
       });
 
       runManager.emitFrame(sessionId, 'status', {
@@ -356,6 +421,285 @@ describe('createSessionRoute run state, events and stream', () => {
     } finally {
       await reader.cancel();
     }
+  });
+});
+
+describe('createSessionRoute inbox metadata and model override', () => {
+  let sessionRepo: SessionRepository;
+  let messageRepo: MessageRepository;
+  let userQuestionRepo: UserQuestionRepository;
+
+  function fakeSession(id: string, overrides: Record<string, unknown> = {}) {
+    return {
+      id,
+      title: 'Test',
+      contextSummary: null,
+      lastCompactedMessageId: null,
+      modelOverride: null,
+      totalInputTokens: 0,
+      totalOutputTokens: 0,
+      lastReadAt: null,
+      lastAssistantMessageAt: null,
+      compactionCheckpoint: null,
+      branchParentSessionId: null,
+      branchedFromMessageId: null,
+      createdAt: new Date(),
+      updatedAt: new Date(),
+      ...overrides,
+    };
+  }
+
+  beforeEach(() => {
+    sessionRepo = {
+      create: vi.fn(),
+      getById: vi.fn(),
+      list: vi.fn(),
+      update: vi.fn(),
+      incrementTokens: vi.fn(),
+      markRead: vi.fn(),
+      delete: vi.fn(),
+    };
+    messageRepo = {
+      create: vi.fn(),
+      listBySession: vi.fn(),
+      listBySessionChronological: vi.fn().mockResolvedValue([]),
+      listAllBySessionChronological: vi.fn(),
+    };
+    userQuestionRepo = {
+      create: vi.fn(),
+      getById: vi.fn(),
+      listOpen: vi.fn(),
+      listBySession: vi.fn().mockResolvedValue([]),
+      answer: vi.fn(),
+      dismiss: vi.fn(),
+      withdrawOpenBySession: vi.fn(),
+    };
+  });
+
+  it('GET /sessions computes unread and openQuestionsCount per session', async () => {
+    const unreadId = randomUUID();
+    const readId = randomUUID();
+    const question = { id: 'q1', sessionId: unreadId, status: 'open' };
+    vi.mocked(sessionRepo.list).mockResolvedValue([
+      fakeSession(unreadId, {
+        lastAssistantMessageAt: new Date('2026-01-02T00:00:00Z'),
+        lastReadAt: null,
+      }),
+      fakeSession(readId, {
+        lastAssistantMessageAt: new Date('2026-01-01T00:00:00Z'),
+        lastReadAt: new Date('2026-01-02T00:00:00Z'),
+      }),
+    ]);
+    vi.mocked(userQuestionRepo.listBySession).mockImplementation(async (id, status) => {
+      if (id === unreadId && status === 'open') return [question as never];
+      return [];
+    });
+
+    const app = createSessionRoute(sessionRepo, messageRepo, {
+      userQuestionRepository: userQuestionRepo,
+    });
+    const res = await app.request('/sessions');
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as Array<Record<string, unknown>>;
+    const byId = new Map(body.map((item) => [item.id as string, item]));
+    expect(byId.get(unreadId)).toMatchObject({ unread: true, openQuestionsCount: 1 });
+    expect(byId.get(readId)).toMatchObject({ unread: false, openQuestionsCount: 0 });
+    expect(userQuestionRepo.listBySession).toHaveBeenCalledWith(unreadId, 'open');
+  });
+
+  it('GET /sessions/:id includes unread and openQuestionsCount', async () => {
+    const id = randomUUID();
+    vi.mocked(sessionRepo.getById).mockResolvedValue(
+      fakeSession(id, {
+        lastAssistantMessageAt: new Date('2026-01-02T00:00:00Z'),
+        lastReadAt: new Date('2026-01-01T00:00:00Z'),
+        modelOverride: 'openai:gpt-4o',
+        totalInputTokens: 12,
+        totalOutputTokens: 8,
+      }),
+    );
+    vi.mocked(userQuestionRepo.listBySession).mockResolvedValue([
+      { id: 'q1', sessionId: id, status: 'open' } as never,
+      { id: 'q2', sessionId: id, status: 'open' } as never,
+    ]);
+
+    const app = createSessionRoute(sessionRepo, messageRepo, {
+      userQuestionRepository: userQuestionRepo,
+    });
+    const res = await app.request(`/sessions/${id}`);
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as { session: Record<string, unknown> };
+    expect(body.session).toMatchObject({
+      unread: true,
+      openQuestionsCount: 2,
+      modelOverride: 'openai:gpt-4o',
+      totalInputTokens: 12,
+      totalOutputTokens: 8,
+    });
+  });
+
+  it('GET /sessions/events includes open question sessions in snapshot and status', async () => {
+    const id = randomUUID();
+    vi.mocked(sessionRepo.list).mockResolvedValue([
+      fakeSession(id, {
+        lastAssistantMessageAt: new Date('2026-01-02T00:00:00Z'),
+        lastReadAt: new Date('2026-01-01T00:00:00Z'),
+      }),
+    ]);
+    vi.mocked(sessionRepo.getById).mockResolvedValue(fakeSession(id));
+    vi.mocked(userQuestionRepo.listBySession).mockResolvedValue([
+      { id: 'q1', sessionId: id, status: 'open' } as never,
+    ]);
+    const runManager = new SessionRunManager();
+    const app = createSessionRoute(sessionRepo, messageRepo, {
+      runManager,
+      userQuestionRepository: userQuestionRepo,
+    });
+
+    const res = await app.request('/sessions/events');
+    expect(res.status).toBe(200);
+    const reader = res.body!.getReader();
+    try {
+      const snapshot = await readUntil(reader, 'event: snapshot');
+      const data = JSON.parse(
+        snapshot.split('event: snapshot\ndata: ')[1]!.split('\n\n')[0]!,
+      ) as Array<Record<string, unknown>>;
+      expect(data).toContainEqual(
+        expect.objectContaining({
+          sessionId: id,
+          openQuestionsCount: 1,
+          unread: true,
+        }),
+      );
+
+      runManager.startRun(id);
+      const update = await readUntil(reader, 'event: session-status');
+      const updateData = JSON.parse(
+        update.split('event: session-status\ndata: ')[1]!.split('\n\n')[0]!,
+      ) as Record<string, unknown>;
+      expect(updateData).toMatchObject({
+        sessionId: id,
+        openQuestionsCount: 1,
+        unread: false,
+      });
+    } finally {
+      await reader.cancel();
+    }
+  });
+
+  it('GET /sessions/events snapshot keeps open-question-only sessions idle', async () => {
+    const id = randomUUID();
+    vi.mocked(sessionRepo.list).mockResolvedValue([fakeSession(id)]);
+    vi.mocked(userQuestionRepo.listBySession).mockResolvedValue([
+      { id: 'q1', sessionId: id, status: 'open' } as never,
+    ]);
+    const approvalRepo: ApprovalRepository = {
+      create: vi.fn(),
+      getById: vi.fn(),
+      listPendingBySession: vi.fn().mockResolvedValue([]),
+      updateStatus: vi.fn(),
+    };
+    const runManager = new SessionRunManager();
+    const app = createSessionRoute(sessionRepo, messageRepo, {
+      runManager,
+      approvalRepository: approvalRepo,
+      userQuestionRepository: userQuestionRepo,
+    });
+
+    const res = await app.request('/sessions/events');
+    expect(res.status).toBe(200);
+    const reader = res.body!.getReader();
+    try {
+      const snapshot = await readUntil(reader, 'event: snapshot');
+      const data = JSON.parse(
+        snapshot.split('event: snapshot\ndata: ')[1]!.split('\n\n')[0]!,
+      ) as Array<Record<string, unknown>>;
+      expect(data).toContainEqual(
+        expect.objectContaining({
+          sessionId: id,
+          runState: 'idle',
+          pendingApprovalsCount: 0,
+          openQuestionsCount: 1,
+        }),
+      );
+    } finally {
+      await reader.cancel();
+    }
+  });
+
+  it('PATCH /sessions/:id accepts a valid modelOverride', async () => {
+    const id = randomUUID();
+    const modelRouter = {
+      isValidModelOverride: vi.fn(() => true),
+    } as unknown as ModelRouter;
+    vi.mocked(sessionRepo.getById)
+      .mockResolvedValueOnce(fakeSession(id))
+      .mockResolvedValueOnce(fakeSession(id, { modelOverride: 'openai:gpt-4o' }));
+    const app = createSessionRoute(sessionRepo, messageRepo, { modelRouter });
+
+    const res = await app.request(`/sessions/${id}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ modelOverride: 'openai:gpt-4o' }),
+    });
+    expect(res.status).toBe(200);
+    expect(modelRouter.isValidModelOverride).toHaveBeenCalledWith('openai:gpt-4o');
+    expect(sessionRepo.update).toHaveBeenCalledWith(id, { modelOverride: 'openai:gpt-4o' });
+  });
+
+  it('PATCH /sessions/:id rejects an invalid modelOverride', async () => {
+    const id = randomUUID();
+    const modelRouter = {
+      isValidModelOverride: vi.fn(() => false),
+    } as unknown as ModelRouter;
+    const app = createSessionRoute(sessionRepo, messageRepo, { modelRouter });
+
+    const res = await app.request(`/sessions/${id}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ modelOverride: 'unknown:model' }),
+    });
+    expect(res.status).toBe(400);
+    expect(sessionRepo.update).not.toHaveBeenCalled();
+  });
+
+  it('PATCH /sessions/:id clears modelOverride with null or empty string', async () => {
+    const id = randomUUID();
+    const modelRouter = {
+      isValidModelOverride: vi.fn(() => true),
+    } as unknown as ModelRouter;
+    vi.mocked(sessionRepo.getById).mockResolvedValue(fakeSession(id));
+    const app = createSessionRoute(sessionRepo, messageRepo, { modelRouter });
+
+    const nullRes = await app.request(`/sessions/${id}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ modelOverride: null }),
+    });
+    expect(nullRes.status).toBe(200);
+    expect(sessionRepo.update).toHaveBeenLastCalledWith(id, { modelOverride: null });
+    expect(modelRouter.isValidModelOverride).not.toHaveBeenCalled();
+
+    const emptyRes = await app.request(`/sessions/${id}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ modelOverride: '' }),
+    });
+    expect(emptyRes.status).toBe(200);
+    expect(sessionRepo.update).toHaveBeenLastCalledWith(id, { modelOverride: null });
+  });
+
+  it('PATCH /sessions/:id rejects an empty body with 400', async () => {
+    const id = randomUUID();
+    const app = createSessionRoute(sessionRepo, messageRepo);
+
+    const res = await app.request(`/sessions/${id}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({}),
+    });
+    expect(res.status).toBe(400);
+    expect(sessionRepo.update).not.toHaveBeenCalled();
   });
 });
 

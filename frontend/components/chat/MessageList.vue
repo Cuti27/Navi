@@ -5,6 +5,11 @@ import type { UIMessage } from '~/lib/types';
 const props = defineProps<{
   messages: UIMessage[];
   isStreaming?: boolean;
+  canRewind?: boolean;
+}>();
+
+const emit = defineEmits<{
+  rewind: [messageId: string];
 }>();
 
 const streamingMessageId = computed(() => {
@@ -64,6 +69,8 @@ onMounted(() => {
         :key="msg.id + idx"
         :message="msg"
         :streaming="msg.id === streamingMessageId"
+        :can-rewind="canRewind"
+        @rewind="emit('rewind', $event)"
       />
     </div>
   </div>

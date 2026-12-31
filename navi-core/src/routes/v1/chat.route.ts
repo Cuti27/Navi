@@ -24,6 +24,36 @@ const NotifyOnFinishBodySchema = z
   })
   .openapi('NotifyOnFinishBody');
 
+const QueuedMessageSchema = z
+  .object({
+    id: z.string(),
+    message: z.string(),
+    attachmentIds: z.array(z.string()),
+    enqueuedAt: z.string(),
+  })
+  .openapi('QueuedMessage');
+
+const QueueMessageBodySchema = z
+  .object({
+    message: z.string().default(''),
+    attachmentIds: z.array(z.string().uuid()).max(5).optional(),
+  })
+  .openapi('QueueMessageBody');
+
+const QueueResponseSchema = z
+  .object({
+    items: z.array(QueuedMessageSchema),
+    count: z.number(),
+  })
+  .openapi('QueueResponse');
+
+const QueueItemParamsSchema = z
+  .object({
+    sessionId: z.string().uuid(),
+    queueId: z.string().min(1),
+  })
+  .openapi('QueueItemParams');
+
 export function createChatRoute(chatService: ChatService) {
   const app = new OpenAPIHono();
 
@@ -128,6 +158,169 @@ export function createChatRoute(chatService: ChatService) {
     const { sessionId } = c.req.valid('param');
     const { enabled } = c.req.valid('json');
     return c.json(chatService.setSessionNotifyOnFinish(sessionId, enabled));
+  });
+
+  const getQueueRoute = createRoute({
+    method: 'get',
+    path: '/chat/:sessionId/queue',
+    request: { params: ChatSessionParamsSchema },
+    responses: {
+      200: {
+        description: 'Queued messages for the active run',
+        content: {
+          'application/json': {
+            schema: QueueResponseSchema,
+          },
+        },
+      },
+    },
+  });
+
+  app.openapi(getQueueRoute, async (c) => {
+    const { sessionId } = c.req.valid('param');
+    const items = chatService.getQueuedMessages(sessionId);
+    return c.json({ items, count: items.length });
+  });
+
+  const enqueueRoute = createRoute({
+    method: 'post',
+    path: '/chat/:sessionId/queue',
+    request: {
+      params: ChatSessionParamsSchema,
+      body: {
+        content: {
+          'application/json': {
+            schema: QueueMessageBodySchema,
+          },
+        },
+      },
+    },
+    responses: {
+      202: {
+        description: 'Message queued',
+        content: {
+          'application/json': {
+            schema: z
+              .object({ item: QueuedMessageSchema, count: z.number() })
+              .openapi('EnqueueMessageResponse'),
+          },
+        },
+      },
+      400: { description: 'Message or attachmentIds is required' },
+      403: { description: 'Attachment belongs to another session' },
+      404: { description: 'Session or attachment not found' },
+      409: { description: 'Session has no active run' },
+      429: { description: 'Queue is full' },
+    },
+  });
+
+  app.openapi(enqueueRoute, async (c) => {
+    const { sessionId } = c.req.valid('param');
+    const { message, attachmentIds } = c.req.valid('json');
+    if (!message.trim() && (!attachmentIds || attachmentIds.length === 0)) {
+      return c.json({ error: 'Message or attachmentIds is required' }, 400);
+    }
+    const result = await chatService.enqueueMessage(sessionId, message, attachmentIds);
+    if (result.status === 202) {
+      return c.json({ item: result.item, count: result.count }, 202);
+    }
+    return c.json({ error: result.error }, result.status);
+  });
+
+  const redirectRoute = createRoute({
+    method: 'post',
+    path: '/chat/:sessionId/redirect',
+    request: {
+      params: ChatSessionParamsSchema,
+      body: {
+        content: {
+          'application/json': {
+            schema: QueueMessageBodySchema,
+          },
+        },
+      },
+    },
+    responses: {
+      202: {
+        description: 'Active run redirected',
+        content: {
+          'application/json': {
+            schema: z.object({ item: QueuedMessageSchema }).openapi('RedirectRunResponse'),
+          },
+        },
+      },
+      400: { description: 'Message or attachmentIds is required' },
+      403: { description: 'Attachment belongs to another session' },
+      404: { description: 'Session or attachment not found' },
+      409: { description: 'Session has no active run' },
+    },
+  });
+
+  app.openapi(redirectRoute, async (c) => {
+    const { sessionId } = c.req.valid('param');
+    const { message, attachmentIds } = c.req.valid('json');
+    if (!message.trim() && (!attachmentIds || attachmentIds.length === 0)) {
+      return c.json({ error: 'Message or attachmentIds is required' }, 400);
+    }
+    const result = await chatService.redirectActiveRun(sessionId, message, attachmentIds);
+    if (result.status === 202) {
+      return c.json({ item: result.item }, 202);
+    }
+    return c.json({ error: result.error }, result.status);
+  });
+
+  const clearQueueRoute = createRoute({
+    method: 'delete',
+    path: '/chat/:sessionId/queue',
+    request: { params: ChatSessionParamsSchema },
+    responses: {
+      200: {
+        description: 'Queue cleared',
+        content: {
+          'application/json': {
+            schema: z.object({ cleared: z.number() }).openapi('ClearQueueResponse'),
+          },
+        },
+      },
+    },
+  });
+
+  app.openapi(clearQueueRoute, async (c) => {
+    const { sessionId } = c.req.valid('param');
+    return c.json({ cleared: chatService.clearQueuedMessages(sessionId) });
+  });
+
+  const removeQueueItemRoute = createRoute({
+    method: 'delete',
+    path: '/chat/:sessionId/queue/:queueId',
+    request: { params: QueueItemParamsSchema },
+    responses: {
+      200: {
+        description: 'Queued message removed',
+        content: {
+          'application/json': {
+            schema: z.object({ removed: z.literal(true) }).openapi('RemoveQueueItemResponse'),
+          },
+        },
+      },
+      404: {
+        description: 'Queued message not found',
+        content: {
+          'application/json': {
+            schema: z.object({ error: z.string() }).openapi('QueueItemNotFoundResponse'),
+          },
+        },
+      },
+    },
+  });
+
+  app.openapi(removeQueueItemRoute, async (c) => {
+    const { sessionId, queueId } = c.req.valid('param');
+    const removed = chatService.removeQueuedMessage(sessionId, queueId);
+    if (!removed) {
+      return c.json({ error: 'Queued message not found' }, 404);
+    }
+    return c.json({ removed: true }, 200);
   });
 
   return app;

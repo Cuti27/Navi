@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { format } from 'date-fns';
 import { es } from 'date-fns/locale';
-import { Trash2 } from 'lucide-vue-next';
+import { GitBranch, Trash2 } from 'lucide-vue-next';
 import type { Session } from '~/lib/types';
 
 const props = defineProps<{
@@ -72,6 +72,37 @@ const formattedDate = computed(() =>
       @click="emit('select', session.id)"
     >
       <p class="font-medium text-sm truncate">{{ session.title }}</p>
+      <div
+        v-if="
+          session.unread === true ||
+          (session.openQuestionsCount ?? 0) > 0 ||
+          Boolean(session.branchParentSessionId)
+        "
+        class="mt-1 flex flex-wrap items-center gap-1.5"
+      >
+        <span
+          v-if="session.unread === true"
+          data-testid="session-unread-badge"
+          class="label-caps rounded-[4px] border border-primary/40 bg-primary/10 px-1.5 py-0.5 text-[9px] text-primary"
+        >
+          SIN LEER
+        </span>
+        <span
+          v-if="(session.openQuestionsCount ?? 0) > 0"
+          data-testid="session-question-badge"
+          class="label-caps rounded-[4px] border border-secondary/40 bg-secondary/10 px-1.5 py-0.5 text-[9px] text-secondary"
+        >
+          PREGUNTA
+        </span>
+        <span
+          v-if="Boolean(session.branchParentSessionId)"
+          data-testid="session-branch-badge"
+          class="inline-flex items-center gap-1 font-mono text-[10px] text-muted-foreground"
+        >
+          <GitBranch class="h-3 w-3" />
+          Rama
+        </span>
+      </div>
       <div
         v-if="liveState"
         data-testid="session-live-status"

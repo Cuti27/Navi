@@ -3,14 +3,29 @@ import { z, OpenAPIHono, createRoute } from '@hono/zod-openapi';
 import type { SessionRepository } from '../../db/repositories/session.repository.js';
 import type { MessageRepository } from '../../db/repositories/message.repository.js';
 import type { ApprovalRepository } from '../../db/repositories/approval.repository.js';
+import type { UserQuestionRepository } from '../../db/repositories/user-question.repository.js';
 import type { ChatService } from '../../chat/chat-service.js';
 import type { SessionRunManager, SessionRunState } from '../../chat/session-run-manager.js';
+import type { ModelRouter } from '../../providers/model-router.js';
 import { DEFAULT_SESSION_TITLE } from '../../chat/title-generator.js';
 
 export interface SessionRouteOptions {
   runManager?: SessionRunManager;
   approvalRepository?: ApprovalRepository;
   chatService?: ChatService;
+  userQuestionRepository?: UserQuestionRepository;
+  modelRouter?: ModelRouter;
+}
+
+export function isSessionUnread(session: {
+  lastAssistantMessageAt?: Date | null;
+  lastReadAt?: Date | null;
+}): boolean {
+  return Boolean(
+    session.lastAssistantMessageAt &&
+    (!session.lastReadAt ||
+      new Date(session.lastAssistantMessageAt).getTime() > new Date(session.lastReadAt).getTime()),
+  );
 }
 
 const SSE_HEADERS = {
@@ -32,11 +47,20 @@ const SessionSchema = z
     id: z.string().uuid(),
     title: z.string(),
     contextSummary: z.string().nullable().optional(),
+    modelOverride: z.string().nullable().optional(),
+    totalInputTokens: z.number().optional(),
+    totalOutputTokens: z.number().optional(),
+    lastReadAt: z.date().nullable().optional(),
+    lastAssistantMessageAt: z.date().nullable().optional(),
+    branchParentSessionId: z.string().nullable().optional(),
+    branchedFromMessageId: z.string().nullable().optional(),
     createdAt: z.date(),
     updatedAt: z.date(),
     runState: SessionRunStateSchema.optional(),
     statusMessage: z.string().nullable().optional(),
     pendingApprovalsCount: z.number().optional(),
+    unread: z.boolean().optional(),
+    openQuestionsCount: z.number().optional(),
   })
   .openapi('Session');
 
@@ -49,6 +73,7 @@ const CreateSessionBodySchema = z
 const UpdateSessionBodySchema = z
   .object({
     title: z.string().min(1).optional(),
+    modelOverride: z.string().nullable().optional(),
   })
   .openapi('UpdateSessionBody');
 
@@ -83,13 +108,24 @@ export function createSessionRoute(
   options: SessionRouteOptions = {},
 ) {
   const app = new OpenAPIHono();
-  const { runManager, approvalRepository, chatService } = options;
+  const { runManager, approvalRepository, chatService, userQuestionRepository, modelRouter } =
+    options;
 
   const pendingCountFor = async (sessionId: string): Promise<number> => {
     if (!approvalRepository) return 0;
     try {
       const pending = await approvalRepository.listPendingBySession(sessionId);
       return pending.length;
+    } catch {
+      return 0;
+    }
+  };
+
+  const openQuestionsCountFor = async (sessionId: string): Promise<number> => {
+    if (!userQuestionRepository) return 0;
+    try {
+      const openQuestions = await userQuestionRepository.listBySession(sessionId, 'open');
+      return openQuestions.length;
     } catch {
       return 0;
     }
@@ -116,6 +152,7 @@ export function createSessionRoute(
       sessions.map(async (session) => {
         const activeRun = runManager?.getActiveRun(session.id) ?? null;
         const pendingApprovalsCount = await pendingCountFor(session.id);
+        const openQuestionsCount = await openQuestionsCountFor(session.id);
         const runState: SessionRunState = activeRun
           ? activeRun.state
           : pendingApprovalsCount > 0
@@ -126,6 +163,8 @@ export function createSessionRoute(
           runState,
           statusMessage: activeRun?.statusMessage ?? null,
           pendingApprovalsCount,
+          unread: isSessionUnread(session),
+          openQuestionsCount,
         };
       }),
     );
@@ -157,17 +196,26 @@ export function createSessionRoute(
             runState: SessionRunState;
             statusMessage: string | null;
             pendingApprovalsCount: number;
+            openQuestionsCount: number;
+            unread: boolean;
           }> = [];
           for (const session of sessions) {
             const activeRun = runManager?.getActiveRun(session.id) ?? null;
             const pendingApprovalsCount = await pendingCountFor(session.id);
-            if (activeRun || pendingApprovalsCount > 0) {
-              const runState: SessionRunState = activeRun ? activeRun.state : 'awaiting-approval';
+            const openQuestionsCount = await openQuestionsCountFor(session.id);
+            if (activeRun || pendingApprovalsCount > 0 || openQuestionsCount > 0) {
+              const runState: SessionRunState = activeRun
+                ? activeRun.state
+                : pendingApprovalsCount > 0
+                  ? 'awaiting-approval'
+                  : 'idle';
               items.push({
                 sessionId: session.id,
                 runState,
                 statusMessage: activeRun?.statusMessage ?? null,
                 pendingApprovalsCount,
+                openQuestionsCount,
+                unread: isSessionUnread(session),
               });
             }
           }
@@ -179,12 +227,21 @@ export function createSessionRoute(
         const unsubscribe = runManager?.subscribeGlobalEvents((ev) => {
           void (async () => {
             const pendingApprovalsCount = await pendingCountFor(ev.sessionId);
+            const openQuestionsCount = await openQuestionsCountFor(ev.sessionId);
+            let session: Awaited<ReturnType<SessionRepository['getById']>>;
+            try {
+              session = await sessionRepository.getById(ev.sessionId);
+            } catch {
+              session = undefined;
+            }
             send(
               `event: session-status\ndata: ${JSON.stringify({
                 sessionId: ev.sessionId,
                 runState: ev.runState,
                 statusMessage: ev.statusMessage,
                 pendingApprovalsCount,
+                openQuestionsCount,
+                unread: session ? isSessionUnread(session) : false,
               })}\n\n`,
             );
           })();
@@ -240,7 +297,12 @@ export function createSessionRoute(
     }
     const messages = await messageRepository.listBySessionChronological(id, limit ?? 100);
     const activeRun = runManager?.getActiveRun(id) ?? null;
-    return c.json({ session, messages, activeRun });
+    const openQuestionsCount = await openQuestionsCountFor(id);
+    return c.json({
+      session: { ...session, unread: isSessionUnread(session), openQuestionsCount },
+      messages,
+      activeRun,
+    });
   });
 
   const streamRoute = createRoute({
@@ -329,20 +391,47 @@ export function createSessionRoute(
           },
         },
       },
+      400: { description: 'Invalid update payload' },
       404: { description: 'Session not found' },
     },
   });
 
   app.openapi(patchRoute, async (c) => {
     const { id } = c.req.valid('param');
-    const { title } = c.req.valid('json');
+    const { title, modelOverride } = c.req.valid('json');
+
+    if (title === undefined && modelOverride === undefined) {
+      return c.json({ error: 'Se requiere título o modelOverride' }, 400);
+    }
+
+    const normalizedOverride =
+      typeof modelOverride === 'string' ? modelOverride.trim() : modelOverride;
+    if (
+      typeof normalizedOverride === 'string' &&
+      normalizedOverride.length > 0 &&
+      modelRouter &&
+      !modelRouter.isValidModelOverride(normalizedOverride)
+    ) {
+      return c.json({ error: `Modelo no válido: ${normalizedOverride}` }, 400);
+    }
 
     const existing = await sessionRepository.getById(id);
     if (!existing) {
       return c.json({ error: 'Session not found' }, 404);
     }
 
-    await sessionRepository.update(id, { title });
+    const update: { title?: string; modelOverride?: string | null } = {};
+    if (title !== undefined) {
+      update.title = title;
+    }
+    if (modelOverride !== undefined) {
+      update.modelOverride =
+        typeof normalizedOverride === 'string' && normalizedOverride.length > 0
+          ? normalizedOverride
+          : null;
+    }
+
+    await sessionRepository.update(id, update);
     const session = await sessionRepository.getById(id);
     return c.json(session);
   });

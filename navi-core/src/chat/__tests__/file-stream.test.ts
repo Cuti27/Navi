@@ -69,6 +69,8 @@ describe('file streaming', () => {
       getById: vi.fn(),
       list: vi.fn(),
       update: vi.fn(),
+      incrementTokens: vi.fn(),
+      markRead: vi.fn(),
       delete: vi.fn(),
     };
     messageRepo = {
@@ -105,6 +107,14 @@ describe('file streaming', () => {
       title: 'Files Test',
       contextSummary: null,
       lastCompactedMessageId: null,
+      modelOverride: null,
+      totalInputTokens: 0,
+      totalOutputTokens: 0,
+      lastReadAt: null,
+      lastAssistantMessageAt: null,
+      compactionCheckpoint: null,
+      branchParentSessionId: null,
+      branchedFromMessageId: null,
       createdAt: new Date(),
       updatedAt: new Date(),
     });

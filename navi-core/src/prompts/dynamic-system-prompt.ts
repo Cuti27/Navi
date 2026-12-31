@@ -1,6 +1,7 @@
 import { hostname, networkInterfaces } from 'node:os';
 import type { SystemPromptBuilder } from './system-prompt-builder.js';
 import type { ToolExecutor } from '../mcp/tool-executor.js';
+import type { SkillStore } from '../skills/skill-store.js';
 
 export interface DynamicSystemPromptOptions {
   basePrompt: string;
@@ -8,6 +9,10 @@ export interface DynamicSystemPromptOptions {
   memoryToolNames?: string[];
   prototypeToolNames?: string[];
   ntfyToolNames?: string[];
+  skillStore?: SkillStore;
+  historyToolNames?: string[];
+  scheduleToolNames?: string[];
+  hasAskUserTool?: boolean;
 }
 
 export class DynamicSystemPromptBuilder implements SystemPromptBuilder {
@@ -85,6 +90,47 @@ export class DynamicSystemPromptBuilder implements SystemPromptBuilder {
         `Herramientas de notificación disponibles: ${ntfyToolNames.join(', ')}.`,
         '- Usa `notify_send` ÚNICAMENTE cuando el usuario lo pida explícitamente (por ejemplo: "avísame cuando..." o "mándame una notificación").',
         '- Nunca envíes notificaciones de forma proactiva ni automática.',
+      );
+    }
+
+    const skillIndex = this.options.skillStore?.getPromptIndex() ?? '';
+    if (skillIndex) {
+      sections.push(
+        '',
+        '## Skills dinámicas',
+        'Dispones de skills cargables bajo demanda. Usa `load_skill` cuando una tarea coincida con una skill de la lista o cuando el usuario invoque un comando con `/comando`.',
+        skillIndex,
+      );
+    }
+
+    if (this.options.hasAskUserTool) {
+      sections.push(
+        '',
+        '## Preguntas al usuario (ask_user)',
+        'Usa `ask_user` cuando falte una decisión o confirmación estructurada real del usuario y debas detenerte a esperar su respuesta.',
+        '- No abuses de `ask_user` para preguntas triviales que puedas resolver o asumir con seguridad.',
+      );
+    }
+
+    const historyToolNames = this.options.historyToolNames;
+    if (historyToolNames && historyToolNames.length > 0) {
+      sections.push(
+        '',
+        '## Historial y checkpoints',
+        `Herramientas de historial disponibles: ${historyToolNames.join(', ')}.`,
+        '- Usa `history_search` para recuperar detalles antiguos que ya fueron compactados y no están en el contexto activo.',
+        '- Usa `compaction_checkpoint` para fijar hitos importantes (decisiones, hechos o instrucciones críticas) antes de que se compacte la conversación.',
+      );
+    }
+
+    const scheduleToolNames = this.options.scheduleToolNames;
+    if (scheduleToolNames && scheduleToolNames.length > 0) {
+      sections.push(
+        '',
+        '## Tareas programadas',
+        `Herramientas de programación disponibles: ${scheduleToolNames.join(', ')}.`,
+        '- Crea, modifica, alterna o borra tareas programadas solo cuando el usuario lo pida explícitamente.',
+        '- `schedule_list` es de solo lectura y se ejecuta sin confirmación; crear, alternar y borrar requieren aprobación (HITL).',
       );
     }
 

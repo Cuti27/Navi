@@ -50,6 +50,38 @@ describe('DrizzleFileRepository', () => {
     expect(result).toBeUndefined();
   });
 
+  it('listBySession returns session files ordered by createdAt desc and isolated', async () => {
+    const otherSession = await sessionRepo.create(buildSession({ title: 'Otra' }));
+    const older = randomUUID();
+    const newer = randomUUID();
+    const foreign = randomUUID();
+    await repo.create({
+      id: older,
+      sessionId,
+      mediaType: 'image/png',
+      size: 10,
+      createdAt: new Date('2026-01-01T10:00:00Z'),
+    });
+    await repo.create({
+      id: newer,
+      sessionId,
+      mediaType: 'image/jpeg',
+      size: 20,
+      createdAt: new Date('2026-01-01T12:00:00Z'),
+    });
+    await repo.create({
+      id: foreign,
+      sessionId: otherSession.id,
+      mediaType: 'image/webp',
+      size: 30,
+      createdAt: new Date('2026-01-01T13:00:00Z'),
+    });
+
+    const listed = await repo.listBySession(sessionId);
+    expect(listed.map((f) => f.id)).toEqual([newer, older]);
+    expect(listed.every((f) => f.sessionId === sessionId)).toBe(true);
+  });
+
   it('deletes files when the session is deleted (cascade)', async () => {
     const id = randomUUID();
     await repo.create({ id, sessionId, mediaType: 'image/jpeg', size: 10 });
