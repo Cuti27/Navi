@@ -241,6 +241,29 @@ describe('chat page', () => {
     expect(sseChatState.attachToActiveRun).not.toHaveBeenCalled();
   });
 
+  it('resets agent state to idle when opening a session without active run or pending approvals', async () => {
+    let resolveSession!: (value: unknown) => void;
+    apiMocks.getSession.mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          resolveSession = resolve;
+        }),
+    );
+
+    const wrapper = await mountChat();
+    const agent = useAgentStore();
+    agent.setState('thinking');
+
+    resolveSession({
+      session: { id: 'session-1', title: 'Chat Test' },
+      messages: [],
+    });
+    await flushPromises();
+
+    expect(agent.state).toBe('idle');
+    wrapper.unmount();
+  });
+
   it('detaches without cancelling on unmount', async () => {
     const wrapper = await mountChat();
     wrapper.unmount();

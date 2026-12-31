@@ -88,7 +88,7 @@ async function mockNaviApi(page: Page) {
         contentType: 'application/json',
         body: JSON.stringify({
           session: {
-            id: 'edit-session-1',
+            id: 'session-demo',
             title: 'Prototipo: Panel de sensores',
             contextSummary: null,
             createdAt: new Date().toISOString(),
@@ -126,6 +126,15 @@ async function mockNaviApi(page: Page) {
         status: 200,
         contentType: 'application/json',
         body: JSON.stringify(prototypes),
+      });
+      return;
+    }
+
+    if (method === 'POST' && path.endsWith('/session')) {
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({ sessionId: 'session-demo', created: false }),
       });
       return;
     }
@@ -308,7 +317,7 @@ async function runPrototypeV2Flows(page: Page) {
   expect(download.suggestedFilename()).toBe('demo.zip');
 
   await page.getByTestId('edit-with-navi-button').click();
-  await expect(page).toHaveURL(/\/chat\/edit-session-1\?draft=/);
+  await expect(page).toHaveURL(/\/chat\/session-demo\?draft=/);
   const url = new URL(page.url());
   expect(url.searchParams.get('draft')).toBe(
     'Quiero modificar el prototipo "demo" (Panel de sensores). Lee primero sus archivos y dime qué cambios aplicamos: ',

@@ -8,6 +8,7 @@ import ApprovalCard from '@/components/chat/ApprovalCard.vue';
 import QuestionCard from '@/components/chat/QuestionCard.vue';
 import ArtifactsDrawer from '@/components/chat/ArtifactsDrawer.vue';
 import type {
+  PrototypeFileContent,
   QueuedMessage,
   SelectableModel,
   Session,
@@ -170,6 +171,13 @@ function refreshArtifacts() {
   void loadArtifacts();
 }
 
+async function loadPrototypeFile(
+  slug: string,
+  filePath: string,
+): Promise<PrototypeFileContent | undefined> {
+  return api.getPrototypeFile?.(slug, filePath);
+}
+
 async function handleDownloadZip(slug: string) {
   let objectUrl: string | null = null;
   try {
@@ -212,6 +220,9 @@ async function loadSession() {
     loadHistory(msgs);
     markSessionReadBestEffort();
     await loadPendingApprovals(sessionId.value);
+    if (!activeRun && pendingApprovals.value.length === 0) {
+      agent.setState('idle');
+    }
     if (activeRun) {
       void attachToActiveRun(sessionId.value, activeRun);
     }
@@ -656,6 +667,8 @@ watch(isStreaming, (streaming, previous) => {
       :loading="artifactsLoading"
       :error="artifactsError"
       :artifacts="artifacts"
+      :messages="messages"
+      :load-prototype-file="loadPrototypeFile"
       @close="closeArtifacts"
       @refresh="refreshArtifacts"
       @download-zip="handleDownloadZip"
