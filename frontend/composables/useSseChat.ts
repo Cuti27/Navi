@@ -2,11 +2,21 @@ import type {
   ActiveRunSnapshot,
   ApprovalPayload,
   ErrorEvent,
+  QueuedMessage,
   StatusEvent,
   ToolSummaryCall,
   UIMessage,
   UploadedFile,
+  UserQuestion,
 } from '~/lib/types';
+
+export interface TokenUsage {
+  inputTokens: number;
+  outputTokens: number;
+  totalInputTokens: number;
+  totalOutputTokens: number;
+  modelId: string;
+}
 
 export function useSseChat() {
   const api = useNaviApi();
@@ -20,6 +30,9 @@ export function useSseChat() {
   const pendingApprovals = ref<ApprovalPayload[]>([]);
   const currentToolCalls = ref<ToolSummaryCall[]>([]);
   const notifyOnFinish = ref(false);
+  const queuedMessages = ref<QueuedMessage[]>([]);
+  const openQuestions = ref<UserQuestion[]>([]);
+  const tokenUsage = ref<TokenUsage | null>(null);
 
   let abortController: AbortController | null = null;
 
@@ -29,6 +42,9 @@ export function useSseChat() {
     pendingApprovals.value = [];
     currentToolCalls.value = [];
     notifyOnFinish.value = false;
+    queuedMessages.value = [];
+    openQuestions.value = [];
+    tokenUsage.value = null;
   }
 
   function loadHistory(
@@ -291,6 +307,75 @@ export function useSseChat() {
       return;
     }
 
+    if (event === 'queue-updated') {
+      try {
+        const payload = JSON.parse(data) as { items?: unknown };
+        queuedMessages.value = Array.isArray(payload.items)
+          ? (payload.items as QueuedMessage[])
+          : [];
+      } catch {
+        // ignore malformed event
+      }
+      return;
+    }
+
+    if (event === 'redirecting') {
+      statusMessage.value = 'Redirigiendo respuesta...';
+      return;
+    }
+
+    if (event === 'queued-message-started') {
+      try {
+        const payload = JSON.parse(data) as {
+          id?: string;
+          message?: string;
+          attachmentIds?: string[];
+        };
+        const messageText = typeof payload.message === 'string' ? payload.message : '';
+        const last = messages.value[messages.value.length - 1];
+        if (!last || last.role !== 'user' || last.content !== messageText) {
+          addUserMessage(messageText);
+        }
+        addAssistantPlaceholder();
+        statusMessage.value = 'Procesando mensaje en cola...';
+      } catch {
+        // ignore malformed event
+      }
+      return;
+    }
+
+    if (event === 'usage') {
+      try {
+        const payload = JSON.parse(data) as Partial<TokenUsage>;
+        if (payload && typeof payload === 'object') {
+          tokenUsage.value = {
+            inputTokens: Number(payload.inputTokens ?? 0),
+            outputTokens: Number(payload.outputTokens ?? 0),
+            totalInputTokens: Number(payload.totalInputTokens ?? 0),
+            totalOutputTokens: Number(payload.totalOutputTokens ?? 0),
+            modelId: typeof payload.modelId === 'string' ? payload.modelId : '',
+          };
+        }
+      } catch {
+        // ignore malformed event
+      }
+      return;
+    }
+
+    if (event === 'user-question') {
+      try {
+        const payload = JSON.parse(data) as UserQuestion & { type?: string };
+        if (payload && typeof payload.id === 'string') {
+          if (!openQuestions.value.some((item) => item.id === payload.id)) {
+            openQuestions.value.push(payload);
+          }
+        }
+      } catch {
+        // ignore malformed event
+      }
+      return;
+    }
+
     if (event === 'tool-approval-request') {
       try {
         const payload = JSON.parse(data);
@@ -404,6 +489,9 @@ export function useSseChat() {
     error.value = null;
     isStreaming.value = true;
     notifyOnFinish.value = activeRun.notifyOnFinish;
+    if (Array.isArray(activeRun.queuedMessages)) {
+      queuedMessages.value = activeRun.queuedMessages;
+    }
     statusMessage.value = activeRun.statusMessage ?? 'Trabajando...';
     agent.setState(activeRun.state === 'tool-calling' ? 'tool-calling' : 'thinking');
 
@@ -540,6 +628,58 @@ export function useSseChat() {
     }
   }
 
+  async function loadOpenQuestions(sessionId: string) {
+    try {
+      const questions = await api.getSessionQuestions?.(sessionId, 'open');
+      openQuestions.value = Array.isArray(questions) ? questions : [];
+      return questions;
+    } catch (err) {
+      console.error('Failed to load open questions', err);
+      return undefined;
+    }
+  }
+
+  async function answerOpenQuestion(
+    questionId: string,
+    body: { selectedOptionId?: string; answerText?: string; continueInBackground?: boolean },
+  ) {
+    const result = await api.answerQuestion?.(questionId, body);
+    openQuestions.value = openQuestions.value.filter((question) => question.id !== questionId);
+    return result;
+  }
+
+  async function dismissOpenQuestion(questionId: string) {
+    const result = await api.dismissQuestion?.(questionId);
+    openQuestions.value = openQuestions.value.filter((question) => question.id !== questionId);
+    return result;
+  }
+
+  async function enqueueMessage(
+    sessionId: string,
+    message: string,
+    attachments: UploadedFile[] = [],
+  ) {
+    const attachmentIds = attachments.length > 0 ? attachments.map((file) => file.id) : undefined;
+    return api.enqueueMessage?.(sessionId, message, attachmentIds);
+  }
+
+  async function redirectRun(sessionId: string, message: string, attachments: UploadedFile[] = []) {
+    const attachmentIds = attachments.length > 0 ? attachments.map((file) => file.id) : undefined;
+    return api.redirectRun?.(sessionId, message, attachmentIds);
+  }
+
+  async function removeQueuedMessage(sessionId: string, queueId: string) {
+    const result = await api.removeQueuedMessage?.(sessionId, queueId);
+    queuedMessages.value = queuedMessages.value.filter((item) => item.id !== queueId);
+    return result;
+  }
+
+  async function clearQueue(sessionId: string) {
+    const result = await api.clearQueue?.(sessionId);
+    queuedMessages.value = [];
+    return result;
+  }
+
   return {
     messages,
     isStreaming,
@@ -547,6 +687,9 @@ export function useSseChat() {
     statusMessage,
     pendingApprovals,
     notifyOnFinish,
+    queuedMessages,
+    openQuestions,
+    tokenUsage,
     sendMessage,
     submitApproval,
     loadHistory,
@@ -557,5 +700,12 @@ export function useSseChat() {
     stopGeneration,
     toggleNotifyOnFinish,
     attachToActiveRun,
+    loadOpenQuestions,
+    answerOpenQuestion,
+    dismissOpenQuestion,
+    enqueueMessage,
+    redirectRun,
+    removeQueuedMessage,
+    clearQueue,
   };
 }
