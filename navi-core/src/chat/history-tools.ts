@@ -21,7 +21,15 @@ interface FallbackSearchResult {
   sessionId: string;
   role: string;
   excerpt: string;
-  createdAt: Date;
+  createdAt: string;
+}
+
+type SerializedMessageSearchHit = Omit<MessageSearchHit, 'createdAt'> & { createdAt: string };
+
+type SerializedHistorySearchResult = SerializedMessageSearchHit | FallbackSearchResult;
+
+function serializeCreatedAt(value: Date | string): string {
+  return value instanceof Date ? value.toISOString() : String(value);
 }
 
 function foldText(input: string): { text: string; map: number[] } {
@@ -74,10 +82,12 @@ export function createHistoryTools({
       }),
       execute: async ({ query, limit }: { query: string; limit: number }) => {
         const maxResults = limit ?? 8;
-        let results: Array<MessageSearchHit | FallbackSearchResult>;
+        let results: SerializedHistorySearchResult[];
 
         if (searchRepository) {
-          results = searchRepository.searchSessionMessages(sessionId, query, maxResults);
+          results = searchRepository
+            .searchSessionMessages(sessionId, query, maxResults)
+            .map((hit) => ({ ...hit, createdAt: serializeCreatedAt(hit.createdAt) }));
         } else {
           const messages = await messageRepository.listAllBySessionChronological(sessionId);
           const tokens = tokenizeQuery(query);
@@ -102,7 +112,7 @@ export function createHistoryTools({
                 sessionId: message.sessionId,
                 role: message.role,
                 excerpt,
-                createdAt: message.createdAt,
+                createdAt: serializeCreatedAt(message.createdAt),
               });
 
               if (matches.length >= maxResults) break;
