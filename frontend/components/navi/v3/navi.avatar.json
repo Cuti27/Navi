@@ -18,16 +18,8 @@
           "depth": 24,
           "roundness": 1
         },
-        "position": [
-          -78,
-          14,
-          -16
-        ],
-        "rotation": [
-          0,
-          0,
-          22
-        ]
+        "position": [-78, 14, -16],
+        "rotation": [0, 0, 22]
       },
       {
         "color": "#738f8b",
@@ -38,16 +30,8 @@
           "depth": 24,
           "roundness": 1
         },
-        "position": [
-          78,
-          14,
-          -16
-        ],
-        "rotation": [
-          0,
-          0,
-          -22
-        ]
+        "position": [78, 14, -16],
+        "rotation": [0, 0, -22]
       }
     ]
   },
