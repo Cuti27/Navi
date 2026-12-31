@@ -24,6 +24,10 @@ const sessions = ref<Session[]>([]);
 const isLoading = ref(false);
 const searchOpen = ref(false);
 const forYouTotal = ref(0);
+const agentWorking = computed(
+  () =>
+    agent.state === 'thinking' || agent.state === 'tool-calling' || agent.state === 'compacting',
+);
 let abortController: AbortController | null = null;
 
 async function loadForYouCount() {
@@ -197,25 +201,121 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div class="flex flex-col md:flex-row h-dvh overflow-hidden bg-background">
+  <div class="flex flex-col md:flex-row h-dvh overflow-hidden blueprint-grid">
     <!-- Navi column -->
     <div
       data-testid="home-navi-column"
-      class="relative flex-[0.5] min-h-0 bg-background flex items-center justify-center overflow-hidden md:w-1/2 md:max-w-[520px] md:flex-none md:h-full md:bg-card/30 md:border-r md:border-border"
+      class="relative flex-[0.5] min-h-0 bg-background flex items-center justify-center overflow-hidden md:flex-col md:justify-between md:w-1/2 md:max-w-[520px] md:flex-none md:h-full md:bg-card/40 md:border-r md:border-border"
     >
-      <NaviFaceV3 :state="agent.state" :with-background="false" :size="320" />
+      <div
+        class="hidden md:flex w-full items-center justify-between px-6 py-4 border-b border-border/70"
+      >
+        <span class="label-caps text-muted-foreground">NAVI // COMMAND</span>
+        <span
+          class="label-caps inline-flex items-center gap-1.5 rounded-[4px] border border-border/70 bg-background/70 px-2 py-1 tabular-nums text-muted-foreground"
+        >
+          <span
+            v-if="agentWorking"
+            class="h-1.5 w-1.5 rounded-full bg-primary animate-pulse"
+            aria-hidden="true"
+          />
+          {{ agent.state }}
+        </span>
+      </div>
+      <NaviFaceV3 :state="agent.state" :with-background="false" :size="280" />
+      <div
+        data-testid="home-navi-deck"
+        class="hidden md:flex flex-col gap-2 w-full p-5 border-t border-border/70 bg-card/60"
+      >
+        <Button
+          data-testid="desktop-new-session"
+          class="w-full rounded-[4px] transition-colors duration-150"
+          :disabled="isLoading"
+          @click="createNewSession"
+        >
+          <Plus class="mr-1 h-4 w-4" />
+          Nueva conversación
+        </Button>
+        <div class="grid grid-cols-2 gap-2">
+          <button
+            type="button"
+            data-testid="desktop-search-button"
+            class="inline-flex items-center justify-between gap-2 rounded-[4px] border border-border bg-background/90 px-3 py-2 text-sm text-foreground transition-colors duration-150 hover:bg-accent"
+            @click="searchOpen = true"
+          >
+            <span class="inline-flex items-center gap-2">
+              <Search class="h-4 w-4" />
+              Buscar
+            </span>
+            <span class="font-mono text-[11px] text-muted-foreground">⌘K</span>
+          </button>
+          <NuxtLink
+            to="/for-you"
+            data-testid="desktop-for-you-link"
+            class="inline-flex items-center justify-between gap-2 rounded-[4px] border border-border bg-background/90 px-3 py-2 text-sm text-foreground transition-colors duration-150 hover:bg-accent"
+          >
+            <span class="inline-flex items-center gap-2">
+              <Inbox class="h-4 w-4" />
+              Para ti
+            </span>
+            <span
+              v-if="forYouTotal > 0"
+              class="font-mono text-xs font-bold tabular-nums text-primary"
+              >{{ forYouTotal }}</span
+            >
+          </NuxtLink>
+          <NuxtLink
+            to="/schedules"
+            data-testid="desktop-schedules-link"
+            class="inline-flex items-center gap-2 rounded-[4px] border border-border bg-background/90 px-3 py-2 text-sm text-foreground transition-colors duration-150 hover:bg-accent"
+          >
+            <CalendarClock class="h-4 w-4" />
+            Programadas
+          </NuxtLink>
+          <NuxtLink
+            to="/prototypes"
+            data-testid="desktop-prototypes-link"
+            class="inline-flex items-center gap-2 rounded-[4px] border border-border bg-background/90 px-3 py-2 text-sm text-foreground transition-colors duration-150 hover:bg-accent"
+          >
+            <Boxes class="h-4 w-4" />
+            Prototipos
+          </NuxtLink>
+        </div>
+        <NuxtLink
+          to="/status"
+          data-testid="desktop-status-link"
+          aria-label="Estado"
+          class="flex w-full items-center justify-between gap-2 rounded-[4px] border border-border bg-background/90 px-3 py-2 text-sm text-foreground transition-colors duration-150 hover:bg-accent"
+        >
+          <span class="inline-flex items-center gap-2">
+            <Activity class="h-4 w-4" />
+            Estado
+          </span>
+          <span class="label-caps text-muted-foreground">TELEMETRY</span>
+        </NuxtLink>
+      </div>
     </div>
 
     <!-- Sessions column -->
     <div
       data-testid="home-sessions-column"
-      class="relative z-10 flex-1 min-h-0 bg-background rounded-t-2xl -mt-6 flex flex-col shadow-[0_-4px_20px_rgba(0,0,0,0.08)] md:h-full md:rounded-none md:mt-0 md:shadow-none"
+      class="relative z-10 flex-1 min-h-0 bg-background rounded-t-2xl -mt-6 border-t border-border flex flex-col shadow-[0_-4px_20px_rgba(0,0,0,0.08)] md:h-full md:rounded-none md:mt-0 md:border-t-0 md:shadow-none md:bg-background/85"
     >
       <div
-        class="p-4 md:px-6 border-b border-border flex flex-wrap items-center justify-between gap-2 shrink-0 bg-background rounded-t-2xl pt-safe"
+        class="p-4 md:px-6 border-b border-border flex flex-wrap items-center justify-between gap-2 shrink-0 bg-background rounded-t-2xl md:rounded-none pt-safe"
       >
-        <h1 class="headline-md shrink-0">Conversaciones</h1>
-        <div class="flex min-w-0 flex-wrap items-center justify-end gap-1.5">
+        <div class="flex min-w-0 flex-col gap-0.5">
+          <span class="label-caps text-muted-foreground">WORKSPACE // SESSIONS</span>
+          <div class="flex min-w-0 items-center gap-2">
+            <h1 class="headline-md shrink-0">Conversaciones</h1>
+            <span
+              class="hidden md:inline-flex items-center rounded-[4px] border border-border/70 bg-card/60 px-2 py-0.5 font-mono text-[11px] tabular-nums text-muted-foreground"
+            >
+              {{ sessions.length }} sesiones
+            </span>
+          </div>
+        </div>
+        <div class="flex min-w-0 flex-wrap items-center justify-end gap-1.5 md:hidden">
           <Button
             variant="outline"
             size="sm"
