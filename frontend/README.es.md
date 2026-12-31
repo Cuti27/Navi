@@ -57,8 +57,9 @@ frontend/
 ├── assets/css/          # Tailwind + estilos globales
 ├── components/          # Componentes Vue
 │   ├── PwaInstallPrompt.vue # Banner de instalación
-│   ├── chat/            # Componentes de la vista de chat
+│   ├── chat/            # Componentes de chat (compositor, mensajes, aprobaciones, preguntas, cajón de artifacts)
 │   ├── navi/            # Avatar / NaviFace / NaviFaceV2 / NaviFaceV3
+│   ├── search/          # Modal de búsqueda global (⌘K / Ctrl+K)
 │   ├── session/         # Lista y tarjetas de sesiones
 │   └── ui/              # Componentes de shadcn-nuxt
 ├── composables/         # Composables reutilizables (useNaviApi, useSseChat, useVoiceInput, ...)
@@ -66,11 +67,14 @@ frontend/
 ├── lib/                 # Utilidades (cn, audio, idbStorage, secureStorage, types, ...)
 ├── middleware/          # Middleware de Nuxt (auth.global.ts)
 ├── pages/               # Rutas de la aplicación
-│   ├── index.vue        # Listado de sesiones + enlaces Prototipos/Estado + badges en vivo
+│   ├── index.vue        # Listado de sesiones + enlaces Para ti/Prototipos/Tareas/Estado + badges en vivo
+│   ├── for-you.vue      # Bandeja unificada: aprobaciones, preguntas abiertas y sesiones sin leer
+│   ├── schedules.vue    # Gestión de tareas programadas (SQLite)
 │   ├── login.vue        # Pantalla de autenticación
 │   ├── playground.vue   # Zona de pruebas
 │   ├── prototypes.vue   # Página móvil de prototipos (v2)
-│   ├── status.vue       # Proveedores, STT, ntfy, MCPs y toggles de tools
+│   ├── status.vue       # Proveedores, STT, ntfy, skills, MCPs y toggles de tools
+│   ├── chat/index.vue   # Landing /chat?draft=&slug= que crea una sesión nueva
 │   └── chat/[id].vue    # Vista de conversación
 ├── plugins/             # Plugins de Nuxt
 ├── public/              # Archivos estáticos
@@ -98,13 +102,20 @@ No es necesario configurar claves de modelo de lenguaje en el frontend; todas la
 
 ## Chat, ejecución en segundo plano y estado
 
-- **Ejecución en segundo plano:** salir de un chat solo desconecta el lector SSE local; el backend sigue ejecutando. Al reabrir una sesión con ejecución activa se engancha a `GET /api/v1/sessions/:id/stream` y restaura el texto transmitido, archivos, aprobaciones pendientes y mensaje de estado.
+- **Ejecución en segundo plano:** salir de un chat solo desconecta el lector SSE local; el backend sigue ejecutando. Al reabrir una sesión con ejecución activa se engancha a `GET /api/v1/sessions/:id/stream` y restaura el texto transmitido, archivos, aprobaciones pendientes, mensajes en cola y mensaje de estado.
+- **Bandeja Para ti:** `/for-you` (`pages/for-you.vue`) agrupa aprobaciones pendientes, preguntas abiertas (`ask_user` con opción recomendada, `requiresTap` y tarjetas solo táctiles con `allowFreeText=false`) y sesiones sin leer, con acciones `mark-read`.
+- **Cola mid-run y Redirigir:** con una ejecución activa, el compositor encola mensajes en FIFO y ofrece _Redirigir_ para abortar el turno actual e iniciar de inmediato un mensaje prioritario; la barra de cola permite quitar elementos o vaciarla. Las tarjetas de respuesta/aprobación/preguntas aparecen en línea en el chat.
+- **Selector de modelo y uso de tokens:** la cabecera del chat lista `SELECTABLE_MODELS` desde `/providers/status` y guarda `modelOverride` vía `PATCH /api/v1/sessions/:id`; la cabecera de sesión muestra los tokens acumulados de entrada/salida actualizados con eventos SSE `usage`.
+- **Búsqueda global y rewind:** `components/search/GlobalSearchModal.vue` se abre con `⌘K`/`Ctrl+K` y consulta `GET /api/v1/search` (FTS5 insensible a acentos) para saltar a sesiones o mensajes; los mensajes ofrecen rewind/bifurcación vía `POST /api/v1/sessions/:id/rewind`.
+- **Cajón de artifacts y estado sin leer:** `components/chat/ArtifactsDrawer.vue` carga `GET /api/v1/sessions/:id/artifacts` (archivos y prototipos ligados por `sessionId`); las sesiones muestran estado sin leer y llaman a `POST /api/v1/sessions/:id/mark-read`.
+- **Skills:** el compositor del chat autocompleta `/comando` desde `GET /api/v1/skills` y `/status` lista las skills cargadas con botón de recarga (`POST /api/v1/skills/reload`).
+- **Tareas programadas:** `/schedules` (`pages/schedules.vue`) lista, crea, edita, activa/desactiva, ejecuta ahora y borra tareas en SQLite (`once`, `daily`, `weekdays`, `weekly`, `monthly`, zona IANA). No hay webhooks ni event hooks entrantes.
 - **Estado global en Home:** `pages/index.vue` se suscribe a `GET /api/v1/sessions/events` y actualiza cada tarjeta mediante `components/session/SessionItem.vue`, mostrando indicadores en vivo `TRABAJANDO` (`thinking`/`tool-calling`), `APROBACIÓN` (`awaiting-approval` o aprobaciones pendientes) y `ERROR`, además del mensaje de estado actual.
 - **Stop:** el compositor expone un botón Stop explícito que llama a `POST /api/v1/chat/:sessionId/cancel` (`useSseChat().stopGeneration`).
 - **Imágenes:** `components/chat/ChatInput.vue` acepta hasta 5 imágenes por selector, pegado o arrastrar y soltar, las comprime en `lib/image.ts` a un máximo de 1600 px (JPEG, preservando GIF animados), las sube con `POST /api/v1/files` y envía `attachmentIds` a `POST /api/v1/chat`. `components/chat/MessageImage.vue` renderiza las partes de archivo persistidas tras recargar.
 - **Voz:** `useVoiceInput` graba con `MediaRecorder`; cuando `/providers/status` informa `stt.acceptsRawAudio` (Groq u OpenAI-compatible) se sube el blob raw; si no, se convierte a WAV de 16 kHz en `lib/audio.ts` (con fallback a raw para iOS Safari) antes de `POST /api/v1/chat/transcribe`.
 - **ntfy al terminar:** cuando `ntfy.enabled` es true, la barra de estado del chat muestra el toggle _Avísame_ (`POST /api/v1/chat/:sessionId/notify-on-finish`) para que Navi avise al terminar o al necesitar aprobación.
-- **Página de estado:** `/status` (enlazada desde Home) muestra proveedores (`assistant`, `coder`, `vision` heredado/propio, `fallback`), STT (`ACTIVO`/`DESHABILITADO`, modelo, badge `AUDIO RAW`), `ntfy` (activo, URL base, topic, "Solo bajo petición explícita"), servidores MCP con punto de estado y switches de activación por herramienta (`PATCH /api/v1/mcp/tools/:name` con actualización optimista y rollback en error).
+- **Página de estado:** `/status` (enlazada desde Home) muestra proveedores (`assistant`, `coder`, `vision` heredado/propio, `fallback`), STT (`ACTIVO`/`DESHABILITADO`, modelo, badge `AUDIO RAW`), `ntfy` (activo, URL base, topic, "Solo bajo petición explícita"), skills cargadas con botón de recarga, servidores MCP con punto de estado y switches de activación por herramienta (`PATCH /api/v1/mcp/tools/:name` con actualización optimista y rollback en error).
 
 ## Página de prototipos
 
@@ -112,7 +123,8 @@ La página `/prototypes` (enlazada desde la cabecera del inicio) ofrece una vist
 
 - Lista los prototipos con título, descripción, número de archivos, fechas y badge `PROTEGIDO` mediante `GET /api/v1/prototypes`.
 - Abre una preview autenticada pidiendo una URL firmada nueva con `POST /api/v1/prototypes/:slug/preview-token` y abriéndola en una pestaña nueva (`window.open(..., '_blank')` con `opener = null`), con un enlace directo visible usando `target="_blank"` como respaldo cuando los navegadores móviles (especialmente iOS Safari/PWA) bloquean popups.
-- Descarga el prototipo como ZIP (`GET /api/v1/prototypes/:slug/download`) y lo edita con Navi (`Editar con Navi` crea una sesión y navega a `/chat/<id>?draft=...`).
+- Abre una preview en modo Inspect seguro añadiendo `?inspect=1` a la URL firmada (carga `/__navi_inspect.js` bajo la CSP de preview).
+- Descarga el prototipo como ZIP (`GET /api/v1/prototypes/:slug/download`) y lo edita con Navi (`Editar con Navi` navega a `/chat?draft=&slug=` para crear una sesión nueva).
 - Activa o quita un PIN opcional (4–32 caracteres sin espacios) en línea mediante `PUT/DELETE /api/v1/prototypes/:slug/pin`, actualizando el badge `PROTEGIDO`.
 - Promociona un prototipo a `projects/<slug>` (`POST /api/v1/prototypes/:slug/promote`) y lo borra (`DELETE /api/v1/prototypes/:slug`) con diálogos de confirmación.
 - Usa los métodos de `useNaviApi()` `getPrototypes`, `createPrototypePreviewToken`, helpers de PIN (`setPrototypePin`, `clearPrototypePin`), `downloadPrototypeZip`, `promotePrototype` y `deletePrototype`.
@@ -125,7 +137,7 @@ El HTML de las previews es contenido no confiable y permanece aislado en el orig
 - **Vitest + @nuxt/test-utils**: montan componentes con `mountSuspended` y usan Pinia activa para stores.
 - **MSW**: mocks de HTTP reutilizables en `test/mock-server/handlers.ts`.
 - **Playwright**: tests E2E en `test/e2e/`; la configuración levanta automáticamente el servidor de desarrollo.
-- **Suite actual**: **29 archivos Vitest, 222 tests** (stores, composables, componentes, páginas incluidas `prototypes` y `status`, y utilidades de lib) más **4 specs Playwright con 16 tests** (`login`, `chat`, `playground`, `prototypes`).
+- **Suite actual**: **35 archivos Vitest, 324 tests** (stores, composables, componentes, páginas incluidas `for-you`, `schedules`, `prototypes`, `status` y `chat`, y utilidades de lib) más **5 specs Playwright con 30 tests** (`login`, `chat`, `playground`, `prototypes` y flujos de bandeja/tareas/búsqueda).
 
 Ejecuta todos los tests del frontend con:
 

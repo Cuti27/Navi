@@ -92,7 +92,15 @@ See [`AGENTS.md`](./AGENTS.md) for the full command list and project conventions
 - **Images and optional vision role:** upload images with `POST /api/v1/files` (`multipart/form-data` with `sessionId` and `file`, up to 10 MB). The backend validates PNG/JPEG/GIF/WebP by magic bytes (never trusting the declared MIME type). The frontend compresses images to at most 1600 px before uploading and sends `attachmentIds` in `POST /api/v1/chat`; when images are present the backend resolves the optional `vision` role.
 - **Configurable speech-to-text:** `POST /api/v1/chat/transcribe` uses `STT_PROVIDER` (`auto` | `groq` | `openai-compatible` | `local` | `disabled`). With `auto`, setting only `GROQ_API_KEY` enables Groq `whisper-large-v3-turbo` on its free tier with **raw audio** (WebM/MP4/M4A/OGG/MP3/WAV) from iOS/mobile; otherwise it falls back to an OpenAI-compatible endpoint (`STT_API_URL`/`STT_API_KEY`) or local Whisper (`@huggingface/transformers` on `onnxruntime-node`). The `/status` page shows the active provider, model and raw-audio support.
 - **`ntfy` notifications on demand:** configure `NTFY_URL`, `NTFY_TOPIC` and optional `NTFY_TOKEN` (for example `https://ntfy.example.com`, LAN only when self-hosted). Navi only notifies through the `notify_send` tool when explicitly asked, or when the _Avísame_ toggle is enabled for an active run (`POST /api/v1/chat/:sessionId/notify-on-finish`).
-- **Status view:** `/status` displays AI providers (`assistant`, `coder`, `vision`, `fallback`), STT, `ntfy`, MCP servers and per-tool enable/disable toggles (`PATCH /api/v1/mcp/tools/:name`).
+- **For You inbox and structured questions:** `/for-you` groups pending approvals, open user questions and unread sessions (`GET /api/v1/for-you`, `POST /api/v1/sessions/:id/mark-read`). The `ask_user` tool records structured questions with options, recommended choice, `requiresTap` (at least two options) and `!allowFreeText` for tap-only replies.
+- **Mid-run queue and redirect:** while a run is active, additional messages can be queued FIFO (`GET/POST/DELETE /api/v1/chat/:sessionId/queue`, `DELETE /api/v1/chat/:sessionId/queue/:queueId`). The _Redirigir_ button inserts a priority message and aborts the current turn to start the new one immediately (`POST /api/v1/chat/:sessionId/redirect`).
+- **Per-session model and token usage:** `PATCH /api/v1/sessions/:id` accepts `modelOverride` validated against `SELECTABLE_MODELS`; sessions persist `totalInputTokens`/`totalOutputTokens` and the SSE stream emits `usage` events.
+- **Smart compaction and history tools:** long tool outputs are pruned head+tail (`pruneToolOutput`) before summarization, `compaction_checkpoint` preserves critical facts across compactions, and `history_search` searches the full original conversation history.
+- **Global search and rewind:** `GET /api/v1/search` provides accent-insensitive FTS5 search across sessions and messages (frontend `⌘K`/`Ctrl+K`); `POST /api/v1/sessions/:id/rewind` branches a new session from a chosen message and copies the prior context.
+- **Dynamic skills:** `SKILL.md` files under `SKILLS_DIR` are loaded as skills (`load_skill` tool, `GET /api/v1/skills`, `POST /api/v1/skills/reload`, `/skills` UI and `/comando` autocomplete).
+- **Schedules:** SQLite-backed scheduled tasks at `/schedules` (`once`, `daily`, `weekdays`, `weekly`, `monthly`) with IANA timezones and DST handling via `SchedulerService`. There are no incoming webhooks or event hooks.
+- **Artifacts and unread state:** the per-session artifacts drawer (`GET /api/v1/sessions/:id/artifacts`) lists files and `sessionId`-linked prototypes; sessions track a `mark-read` state for the unread indicator.
+- **Status view:** `/status` displays AI providers (`assistant`, `coder`, `vision`, `fallback`), STT, `ntfy`, loaded skills, MCP servers and per-tool enable/disable toggles (`PATCH /api/v1/mcp/tools/:name`).
 - **CORS:** `API_CORS_ALLOW_METHODS` in `navi-core/src/middleware/cors.ts` includes `PUT` (used by prototype PIN management) alongside `GET`, `POST`, `PATCH`, `DELETE` and `OPTIONS`.
 
 ## PWA
@@ -105,10 +113,11 @@ Navi can create multi-file web prototypes in a disposable sandbox and optionally
 
 - **Storage:** `WORKSPACES_DIR` (default `./data/workspaces`, `/app/workspaces` in Docker) with `protos/` for disposable prototypes and `projects/` for promoted copies.
 - **Preview server:** served by `navi-core` on `PREVIEW_PORT=3002` at `/p/<slug>/<token>/`, with HMAC-signed tokens (`PREVIEW_SIGNING_SECRET` or derived from `MASTER_TOKEN`, `PREVIEW_TOKEN_TTL_SECONDS`), a dedicated public URL (`PREVIEW_PUBLIC_URL`) and a controlled hybrid CSP (`PREVIEW_ALLOW_CDNS=true` by default) that allows only specific public CDNs (`https://cdn.jsdelivr.net`, `https://unpkg.com`, and `https://tessdata.projectnaptha.com` in `connect-src`) while keeping LAN/`self` blocked in `connect-src`. Set `PREVIEW_ALLOW_CDNS=false` for the strict fallback with `connect-src 'none'`. Expose it on a separate origin from the main app.
+- **Inspect mode:** appending `?inspect=1` injects the safe `/__navi_inspect.js` overlay (same origin, allowed under the CSP) that lets you point at elements and send feedback to Navi without reading secrets; `NAVI_PUBLIC_URL` supplies its public link target.
 - **Optional PIN protection:** `PUT/DELETE /api/v1/prototypes/:slug/pin` stores a salted `scrypt` hash (4–32 characters without spaces) in `.prototype.json`. Unlocking issues an `HttpOnly`, `SameSite=Lax` signed cookie (12 h, `Secure` under HTTPS) bound to the slug and auth hash; failed attempts are rate-limited to 10 failures / 15 min per IP+slug.
 - **API:** `GET /api/v1/prototypes`, `POST /api/v1/prototypes/:slug/preview-token`, `PUT/DELETE /api/v1/prototypes/:slug/pin`, `GET /api/v1/prototypes/:slug/download` (ZIP), `POST /api/v1/prototypes/:slug/promote`, `DELETE /api/v1/prototypes/:slug`.
 - **Agent tools:** `prototype_list`, `prototype_read_file`, `prototype_create`, `prototype_write_files`, `prototype_get_preview_url` and `prototype_set_pin` are auto-approved; `prototype_delete` and `prototype_promote` require HITL approval.
-- **UI:** the mobile-friendly `/prototypes` page lists prototypes, downloads them as ZIP, edits them with Navi (`Editar con Navi` opens a new chat with `?draft=`), manages the optional PIN inline, promotes/deletes them and opens previews in a new tab with `target="_blank"` (with a direct link fallback for iOS Safari/PWA popup blocking).
+- **UI:** the mobile-friendly `/prototypes` page lists prototypes, downloads them as ZIP, edits them with Navi (`Editar con Navi` opens `/chat?draft=&slug=` to create a new session), manages the optional PIN inline, promotes/deletes them and opens previews in a new tab with `target="_blank"` (with a direct link fallback for iOS Safari/PWA popup blocking).
 - **Generated aesthetic:** the system prompt defaults to a precise technical look inspired by Precision CAD / VaultTrack (isoPulse) using the Navi palette (`#fff8f6`, `#ffffff`, `#221a17`, `#55433d`, borders `#dbc1b9`, terracotta accent `#d97757`, slate `#526077`, 2–4 px corners, tabular numerals).
 
 See [`navi-core/README.md`](./navi-core/README.md#prototypes-and-preview) for the full contract and [`frontend/README.md`](./frontend/README.md) for the UI.
@@ -146,7 +155,7 @@ The stack is prepared for Dokploy/Compose deployment.
 | `RADARR_API_KEY`      | Yes\*    | Radarr API key                                                              |
 | `SONARR_API_KEY`      | Yes\*    | Sonarr API key                                                              |
 
-\* Required by `docker-compose.yml` interpolation when using the bundled `arr-mcp` service. Optional variables in `.env.example` cover additional providers/roles (including `VISION_AI_*`), streaming (`STREAM_INACTIVITY_MS`, default `120000`, range `10000..600000`), speech-to-text (`STT_PROVIDER`, `GROQ_API_KEY`, `STT_API_URL`, `STT_API_KEY`, `STT_MODEL`, `STT_LANGUAGE`), `ntfy` notifications (`NTFY_URL`, `NTFY_TOPIC`, `NTFY_TOKEN`), isoPulse (`ISOPULSE_MCP_URL`/`ISOPULSE_MCP_TOKEN`, both required; READ token only), workspaces/previews (`WORKSPACES_DIR`, `PREVIEW_PORT=3002`, `PREVIEW_SIGNING_SECRET`, `PREVIEW_PUBLIC_URL`, `PREVIEW_TOKEN_TTL_SECONDS`, `PREVIEW_ALLOW_CDNS=true` for the hybrid CSP or `false` for strict `connect-src 'none'`), and the optional Dokploy MCP wrapper.
+\* Required by `docker-compose.yml` interpolation when using the bundled `arr-mcp` service. Optional variables in `.env.example` cover additional providers/roles (including `VISION_AI_*`), per-session model selection (`SELECTABLE_MODELS`), skills (`SKILLS_DIR`), the public Navi URL (`NAVI_PUBLIC_URL`), streaming (`STREAM_INACTIVITY_MS`, default `120000`, range `10000..600000`), speech-to-text (`STT_PROVIDER`, `GROQ_API_KEY`, `STT_API_URL`, `STT_API_KEY`, `STT_MODEL`, `STT_LANGUAGE`, `STT_VOCABULARY`), `ntfy` notifications (`NTFY_URL`, `NTFY_TOPIC`, `NTFY_TOKEN`), isoPulse (`ISOPULSE_MCP_URL`/`ISOPULSE_MCP_TOKEN`, both required; READ token only), workspaces/previews (`WORKSPACES_DIR`, `PREVIEW_PORT=3002`, `PREVIEW_SIGNING_SECRET`, `PREVIEW_PUBLIC_URL`, `PREVIEW_TOKEN_TTL_SECONDS`, `PREVIEW_ALLOW_CDNS=true` for the hybrid CSP or `false` for strict `connect-src 'none'`), and the optional Dokploy MCP wrapper.
 
 4. The optional Dokploy MCP is behind `docker compose --profile dokploy`; set `DOKPLOY_MCP_IMAGE` to your own HTTP wrapper image (there is no confirmed official HTTP image for `@dokploy/mcp`), and it runs without `npx` or `docker.sock`.
 5. Deploy from Dokploy and validate the deployment.
@@ -172,12 +181,12 @@ The `.github/workflows/docker-publish.yml` workflow builds images and pushes the
 Both packages use **Vitest**:
 
 ```bash
-pnpm test                      # All tests (610 Vitest tests in 79 files)
-pnpm --filter navi-core test   # Backend only (50 files, 388 tests)
-pnpm --filter frontend test    # Frontend only (29 files, 222 tests)
+pnpm test                      # All tests (942 Vitest tests in 104 files)
+pnpm --filter navi-core test   # Backend only (69 files, 618 tests)
+pnpm --filter frontend test    # Frontend only (35 files, 324 tests)
 ```
 
-The frontend also includes E2E tests with Playwright (4 spec files, 16 tests):
+The frontend also includes E2E tests with Playwright (5 spec files, 30 tests):
 
 ```bash
 pnpm --filter frontend test:e2e
@@ -195,7 +204,7 @@ Run the full gate (lint, format, typecheck, knip, jscpd, tests, build and E2E) w
 - `dokploy` (optional HTTP sidecar wrapper; requires `DOKPLOY_MCP_URL` and `DOKPLOY_MCP_TOKEN`, preset `minimal`).
 - `portainer` is **disabled** (retired) and `fetch` remains **disabled** due to the `private-ip` SSRF vulnerability in `mcp-fetch-server`.
 
-Servers with missing `requiredEnv` are skipped at startup, and `allowTools`/`denyTools` constrain which remote tools are exposed to the model (`denyTools` takes precedence). Tools not listed under `autoApproveTools` require HITL approval unless they are read-only memory/prototype tools or the explicit `notify_send` `ntfy` tool (which is only used on demand). See [`navi-core/README.md`](./navi-core/README.md#mcp-and-human-in-the-loop-hitl) for details.
+Servers with missing `requiredEnv` are skipped at startup, and `allowTools`/`denyTools` constrain which remote tools are exposed to the model (`denyTools` takes precedence). HITL permissions support `Tool` and `Tool(argPattern)` glob rules; `denyTools` always wins. Tools not listed under `autoApproveTools` require HITL approval unless they are read-only memory/prototype/history/skill tools or the explicit `notify_send` `ntfy` tool (which is only used on demand). See [`navi-core/README.md`](./navi-core/README.md#mcp-and-human-in-the-loop-hitl) for details.
 
 ## Media (Radarr / Sonarr)
 

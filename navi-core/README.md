@@ -16,14 +16,18 @@ This folder contains the **Orchestration and Logic Layer** of the system. It is 
 - Routes models by role (`assistant`, `coder`, optional `vision`) and optional `fallback` through `ModelRouter`.
 - Manages conversation history in a centralized **SQLite** database via Drizzle ORM.
 - Builds a **dynamic System Prompt** (date, time, and basic network info) for each LLM request.
-- Implements the hybrid context strategy: **sliding window + summaries** so memory is not lost and the model context is not exceeded.
-- Streams LLM responses via **SSE** and emits real-time Tool Calling status events, keeping runs alive in the background (`SessionRunManager`) with SSE reattach, explicit cancel and a global session-events stream.
+- Implements the hybrid context strategy: **sliding window + summaries** with head+tail tool-output pruning (`pruneToolOutput`), `compaction_checkpoint` and `history_search`.
+- Streams LLM responses via **SSE** and emits real-time Tool Calling status events, keeping runs alive in the background (`SessionRunManager`) with SSE reattach, explicit cancel, a FIFO mid-run queue + redirect and a global session-events stream.
 - Accepts secure image uploads (PNG/JPEG/GIF/WebP validated by magic bytes) and routes image turns through the optional `vision` role.
-- Transcribes voice through a configurable STT provider (`auto`, `groq`, `openai-compatible`, `local` or `disabled`).
+- Transcribes voice through a configurable STT provider (`auto`, `groq`, `openai-compatible`, `local` or `disabled`), with optional vocabulary hints (`STT_VOCABULARY`).
+- Tracks per-session model overrides (`modelOverride`, `SELECTABLE_MODELS`) and token usage (`totalInputTokens`/`totalOutputTokens`, SSE `usage`).
 - Sends `ntfy` push notifications only on explicit request or when the _Avísame_ toggle is enabled for an active run.
 - Acts as the main **MCP client**, connecting to MCP servers in the environment.
-- Implements the **Human-in-the-Loop (HITL)** flow: pauses execution of any tool that modifies cluster state until it receives explicit user approval.
-- Manages disposable multi-file prototypes and serves authenticated previews on a separate port/origin, with optional PIN protection and ZIP download.
+- Implements the **Human-in-the-Loop (HITL)** flow: pauses execution of any tool that modifies cluster state until it receives explicit user approval, with glob permissions (`Tool` / `Tool(argPattern)`).
+- Provides structured user questions (`ask_user`) and the unified For You inbox (`/for-you`).
+- Runs SQLite-backed scheduled tasks (`once`, `daily`, `weekdays`, `weekly`, `monthly`) with IANA/DST handling and no incoming webhooks or event hooks.
+- Provides global accent-insensitive FTS5 search (`GET /search`), conversation rewind/branching (`POST /sessions/:id/rewind`), per-session artifacts (`GET /sessions/:id/artifacts`) and dynamic skills (`SKILL.md` under `SKILLS_DIR`).
+- Manages disposable multi-file prototypes and serves authenticated previews on a separate port/origin, with optional PIN protection, safe Inspect mode and ZIP download.
 
 ## Technologies
 
@@ -93,6 +97,7 @@ cp .env.example .env
 | `OPENCODE_SESSION_ID`                        | No       | Fallback session ID sent in the `x-opencode-session` header when using `opencode`. Requests tied to a conversation override it with the conversation id to keep routing/caching affinity per session. Random UUID per startup if unset. | Random UUID                                 |
 | `OPENCODE_USER_AGENT`                        | No       | `User-Agent` used to identify Navi to OpenCode Go (must not be a generic SDK name).                                                                                                                                                     | `navi-core/0.1.0`                           |
 | `OPENCODE_CLIENT`                            | No       | Client name sent in the `x-opencode-client` header when using `opencode`.                                                                                                                                                               | `navi-core`                                 |
+| `SELECTABLE_MODELS`                          | No       | Comma-separated list of models selectable per session (`modelOverride`); accepts optional `provider:model` prefixes.                                                                                                                    | —                                           |
 
 `GET /api/v1/providers/status` exposes the resolved role metadata (`assistant`, `coder` with `inherited`, `vision` with `inherited`, optional `fallback`, `supportedProviders`, plus optional `stt` and `ntfy` status) with sanitized base URLs and **never** API keys. Provider configuration examples are available in `.env.example`.
 
@@ -105,6 +110,8 @@ cp .env.example .env
 | `DATABASE_URL`                            | No       | SQLite file path. Not present in `.env.example` but used by `drizzle.config.ts` and `src/index.ts`.                                                                                                                                   | `./data/navi.db`      |
 | `MEMORY_DIR`                              | No       | Persistent memory directory.                                                                                                                                                                                                          | `./data/memory`       |
 | `FILES_DIR`                               | No       | Directory where generated image files are stored.                                                                                                                                                                                     | `./data/files`        |
+| `SKILLS_DIR`                              | No       | Directory containing dynamic skills (`SKILL.md` per skill); loaded at startup and reloadable.                                                                                                                                         | `./data/skills`       |
+| `NAVI_PUBLIC_URL`                         | No       | Public Navi URL used for links injected by preview Inspect mode (e.g. `https://navi.example.com`).                                                                                                                                    | `""`                  |
 | `COMPACTION_THRESHOLD`                    | No       | Message compaction threshold.                                                                                                                                                                                                         | `30`                  |
 | `MAX_TOOL_STEPS`                          | No       | Maximum tool-calling steps per turn (1–50).                                                                                                                                                                                           | `12`                  |
 | `STREAM_INACTIVITY_MS`                    | No       | SSE stream inactivity timeout in milliseconds (10000–600000). Out-of-range or invalid values fall back to `120000`.                                                                                                                   | `120000`              |
@@ -122,6 +129,7 @@ cp .env.example .env
 | `STT_LANGUAGE`                            | No       | Language passed to the transcriber (remote and local).                                                                                                                                                                                | `es`                  |
 | `STT_CACHE_DIR`                           | No       | Directory where the local Whisper model is downloaded on first use.                                                                                                                                                                   | `./data/transformers` |
 | `MAX_AUDIO_SECONDS`                       | No       | Max audio duration (seconds) allowed per local Whisper transcription.                                                                                                                                                                 | `120`                 |
+| `STT_VOCABULARY`                          | No       | Comma-separated terminology hints for OpenAI-compatible and Groq STT providers (max 100 terms / 800 chars).                                                                                                                           | —                     |
 | `NTFY_URL`                                | No       | `ntfy` server base URL (e.g. `https://ntfy.example.com`, LAN only when self-hosted). With `NTFY_TOPIC` it enables `notify_send`.                                                                                                      | —                     |
 | `NTFY_TOPIC`                              | No       | `ntfy` topic for notifications.                                                                                                                                                                                                       | —                     |
 | `NTFY_TOKEN`                              | No       | Optional bearer token if the `ntfy` topic requires authentication.                                                                                                                                                                    | —                     |
@@ -204,6 +212,8 @@ src/
 ├── prototypes/        # Multi-file prototype manager and agent tools
 ├── providers/         # AI provider factory, implementations and ModelRouter
 ├── routes/v1/         # API v1 HTTP routes
+├── schedules/         # SQLite scheduled tasks (calculator, SchedulerService, tools)
+├── skills/            # Dynamic skills store (SKILL.md), tools and routes
 ├── test/              # Test utilities, factories, and mocks
 └── index.ts           # Entry point (port 3000 hardcoded + preview port)
 ```
@@ -220,18 +230,27 @@ Interactive documentation (Swagger UI) is available at `/api/v1/docs` (and `/api
 
 Main route modules:
 
-- `chat` — `POST /chat` (SSE streaming, accepts `attachmentIds`), `POST /chat/transcribe` (configurable STT), `POST /chat/:sessionId/cancel` (explicit Stop) and `POST /chat/:sessionId/notify-on-finish` (_Avísame_ toggle).
-- `session` — `/sessions` and `/sessions/:id` session management (enriched with `runState`, `statusMessage` and `pendingApprovalsCount`), `GET /sessions/:id/stream` to reattach to an active run, and `GET /sessions/events` (global SSE snapshot + `session-status` updates).
+- `chat` — `POST /chat` (SSE streaming, accepts `attachmentIds`), `POST /chat/transcribe` (configurable STT), `POST /chat/:sessionId/cancel` (explicit Stop), `POST /chat/:sessionId/notify-on-finish` (_Avísame_ toggle), `GET/POST/DELETE /chat/:sessionId/queue` + `DELETE /chat/:sessionId/queue/:queueId` (FIFO mid-run queue) and `POST /chat/:sessionId/redirect` (priority redirect that aborts and restarts the turn).
+- `session` — `/sessions` and `/sessions/:id` session management (enriched with `runState`, `statusMessage`, `pendingApprovalsCount`, `openQuestionsCount`, `unread`, `modelOverride`, tokens), `PATCH /sessions/:id` (`title`/`modelOverride`), `GET /sessions/:id/stream` to reattach, `GET /sessions/events` (global SSE snapshot + `session-status` updates), `POST /sessions/:id/mark-read`, `POST /sessions/:id/rewind` and `GET /sessions/:id/artifacts`.
 - `approval` — `GET/POST /chat/approvals` Human-in-the-Loop approvals.
+- `for-you` — `GET /for-you` inbox (pending approvals, open questions, unread sessions), `GET /sessions/:id/questions`, `POST /questions/:id/answer`, `POST /questions/:id/dismiss`.
+- `search` — `GET /search` global accent-insensitive FTS5 search across sessions and messages.
+- `skill` — `GET /skills`, `GET /skills/:slug` and `POST /skills/reload`.
+- `schedule` — `GET/POST /schedules`, `GET/PATCH/DELETE /schedules/:id` and `POST /schedules/:id/run-now`.
 - `mcp` — `GET /mcp/services`, `GET /mcp/tools`, `PATCH /mcp/tools/:name`.
 - `memory` — `GET/POST /memory`, `GET /memory/search`, `POST /memory/reindex`, `DELETE /memory/:id`.
 - `files` — `POST /files` for image uploads (multipart `sessionId` + `file`, magic-byte validation PNG/JPEG/GIF/WebP, max 10 MB) and `GET /files/:id` for generated/uploaded files.
-- `providers` — `GET /providers/status` for role/provider metadata (including `vision`, `stt` and `ntfy`) without secrets.
+- `providers` — `GET /providers/status` for role/provider metadata (including `vision`, `stt` and `ntfy`) and selectable models without secrets.
 - `prototypes` — `GET /prototypes`, `POST /prototypes/:slug/preview-token`, `PUT/DELETE /prototypes/:slug/pin`, `GET /prototypes/:slug/download` (ZIP), `POST /prototypes/:slug/promote`, `DELETE /prototypes/:slug`.
 
 ### Background runs, images, voice and notifications
 
-- **`SessionRunManager`** keeps each run alive independently of the HTTP connection: disconnecting an SSE subscriber never aborts the run. Snapshots replay accumulated text, tool results, generated files, pending approvals and status messages on reattach (`GET /api/v1/sessions/:id/stream`). Starting a second run on the same session returns `409`. Cancellation aborts the run and emits `done` with `reason: "cancelled"`. The global `GET /api/v1/sessions/events` stream sends an initial `snapshot` event and `session-status` updates (with 15 s keepalives).
+- **`SessionRunManager`** keeps each run alive independently of the HTTP connection: disconnecting an SSE subscriber never aborts the run. Snapshots replay accumulated text, tool results, generated files, pending approvals, queued messages and status messages on reattach (`GET /api/v1/sessions/:id/stream`). Starting a second run on the same session returns `409`. Cancellation aborts the run and emits `done` with `reason: "cancelled"`. The global `GET /api/v1/sessions/events` stream sends an initial `snapshot` event (deriving `awaiting-approval` only from pending approvals, never open questions alone) and `session-status` updates (with 15 s keepalives).
+- **Mid-run queue and redirect:** additional messages are queued FIFO per active session and drained after the turn finishes; redirect inserts a priority message at the front and aborts the current run to process it immediately.
+- **Structured questions:** `ask_user` creates user questions with options, optional recommended option, `requiresTap` (requires at least two options) and `allowFreeText`; the frontend renders them as tap cards and `/for-you` aggregates them with approvals and unread sessions.
+- **Compaction and history:** `pruneToolOutput` keeps a head+tail slice of long tool outputs before summarizing, `compaction_checkpoint` persists critical facts for the next compaction, and `history_search` searches the full original history (accent-insensitive FTS5 when available).
+- **Search, rewind, schedules and skills:** `GET /search` provides global FTS5 search; `POST /sessions/:id/rewind` branches a new session from a message; `/schedules` stores SQLite tasks with `once`/`daily`/`weekdays`/`weekly`/`monthly` cadences, IANA timezones and DST handling via `SchedulerService` (no incoming webhooks or event hooks); `/skills` loads `SKILL.md` documents from `SKILLS_DIR` with the read-only `load_skill` tool and `/skills/reload`.
+- **Token usage:** `POST /chat` streams `usage` events and sessions persist `totalInputTokens`/`totalOutputTokens`; `modelOverride` is validated against `SELECTABLE_MODELS`.
 - **Images:** `POST /api/v1/files` validates the actual bytes (PNG/JPEG/GIF/WebP) and rejects anything else with `415`. Uploaded files are stored under `FILES_DIR` and referenced from chat turns via `attachmentIds` (max 5). When a turn includes images, the chat resolves the optional `vision` role; models that do not support images produce a safe Spanish error suggesting `VISION_AI_PROVIDER`/`VISION_AI_MODEL`.
 - **STT:** `POST /api/v1/chat/transcribe` delegates to the provider built from `STT_PROVIDER`. Remote providers accept compressed raw audio (WebM/MP4/M4A/OGG/MP3/WAV) directly; local Whisper (`@huggingface/transformers` with `onnxruntime-node`) expects 16 kHz WAV and enforces `MAX_AUDIO_SECONDS`. `STT_PROVIDER=disabled` returns `503`.
 - **`ntfy`:** `NTFY_URL` + `NTFY_TOPIC` (optional `NTFY_TOKEN`) enable the `notify_send` tool (`title`, `message`, optional `priority`/`clickUrl`/`tags`) and run-finished notifications. `notify_send` is auto-approved but the prompt restricts it to explicit user requests; the per-run toggle is set via `POST /api/v1/chat/:sessionId/notify-on-finish` and notifications fire only for runs that enabled it.
@@ -253,9 +272,10 @@ Main route modules:
 - `mcp.config.json` supports environment variables using `${VAR}` and `${VAR:-default}` syntax.
 - **`requiredEnv`**: servers with missing required variables (or unresolved `${VAR}` placeholders) are disabled at startup and logged with the missing variable names.
 - **`allowTools`** limits the tools discovered/exposed to an allowlist; **`denyTools`** is a denylist that takes precedence over `allowTools` and also prevents a denied tool from being treated as read-only/auto-approved.
+- HITL permission rules support glob patterns on tool names and arguments: `Tool` or `Tool(argPattern)` (`*` and `?` wildcards). `denyTools` always takes precedence.
 - Tools listed in `autoApproveTools` (or marked read-only by the server) run without confirmation.
 - **All other tools require user approval** before execution.
-- Read-only memory tools and the sandbox prototype tools are exempt from HITL.
+- Read-only memory, history (`history_search`, `compaction_checkpoint`), skill (`load_skill`), sandbox prototype tools and `ask_user` are exempt from HITL.
 - The approval flow is managed in `routes/v1/approval.route.ts` and its associated repositories.
 
 ### Default MCP servers
@@ -290,6 +310,8 @@ Multi-file web prototypes live in a disposable sandbox and can be promoted to pe
   - Tokens are HMAC-SHA256 signed payloads (`{ slug, exp }`), verified with `timingSafeEqual`, bound to the slug and validated against `PREVIEW_TOKEN_TTL_SECONDS` (default 86400 s). Signing uses `PREVIEW_SIGNING_SECRET` or a key derived from `MASTER_TOKEN` when no explicit secret is set.
   - Every preview response sets `Referrer-Policy: no-referrer`, `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, and `Cache-Control: no-store`, plus a CSP controlled by `PREVIEW_ALLOW_CDNS` (default `true`): hybrid CSP `default-src 'self'; script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval' https://cdn.jsdelivr.net https://unpkg.com; style-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net https://unpkg.com; img-src 'self' data: blob: https://cdn.jsdelivr.net https://unpkg.com; font-src 'self' data: https://cdn.jsdelivr.net https://unpkg.com; worker-src 'self' blob:; child-src 'self' blob:; connect-src https://cdn.jsdelivr.net https://unpkg.com https://tessdata.projectnaptha.com data: blob:; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'`. LAN, `self`, wildcard and plain HTTP origins are never allowed in `connect-src`. With `PREVIEW_ALLOW_CDNS=false` (or `0`) the strict fallback applies: `default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'none'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'`.
   - `PREVIEW_PUBLIC_URL` should point to a different origin than the main frontend (e.g. `https://preview.example.com`) so untrusted preview HTML/JS cannot read app cookies or tokens.
+  - **Inspect mode:** `?inspect=1` injects `/p/<slug>/<token>/__navi_inspect.js` (same-origin static script allowed by the CSP) with a safe DOM overlay that never reads Navi secrets, tokens or `localStorage`; `NAVI_PUBLIC_URL` sets the public link target.
+  - The `/chat?draft=&slug=` landing creates a session from a prototype edit draft and prefills the chat composer.
 
 ## Persistence
 
@@ -303,7 +325,7 @@ Multi-file web prototypes live in a disposable sandbox and can be promoted to pe
 ## Docker
 
 - `navi-core/Dockerfile` is multi-stage on **`node:24-slim`** (not Alpine), runs as non-root `navi` (UID/GID `1001`), and exposes `3000` (API) and `3002` (previews).
-- `DATABASE_URL`, `MEMORY_DIR`, `FILES_DIR`, `STT_CACHE_DIR`, `WORKSPACES_DIR` and `PREVIEW_PORT` have production defaults set in the Dockerfile.
+- `DATABASE_URL`, `MEMORY_DIR`, `FILES_DIR`, `STT_CACHE_DIR`, `SKILLS_DIR`, `WORKSPACES_DIR` and `PREVIEW_PORT` have production defaults set in the Dockerfile.
 - The container `HEALTHCHECK` calls `GET /health` on port `3000`.
 - This service is prepared for Dokploy/Compose deployment; see `docker-compose.yml` and the root [`README.md`](../README.md#docker-deployment).
 
@@ -312,7 +334,7 @@ Multi-file web prototypes live in a disposable sandbox and can be promoted to pe
 - **Framework**: Vitest with Node environment.
 - **Database**: temporary SQLite created with `mkdtempSync` and migrated with Drizzle.
 - **Infrastructure**: `src/test/setup.ts` exports `createTestDb()`; factories in `test/factories.ts`; mocks in `test/mocks/`.
-- **Current suite**: **50 test files, 388 tests** covering DB schema/repositories, chat/compaction/titles/limits/history/background runs/images/cancel, files uploads and magic bytes, STT providers, ntfy tool, MCP config/service, memory, middleware (including CORS `PUT`), providers and `ModelRouter` (including `vision`), preview tokens/server/PIN, prototype manager/tools/routes/ZIP, and API routes.
+- **Current suite**: **69 test files, 618 tests** covering DB schema/repositories, chat/compaction/titles/limits/history/background runs/images/cancel/queue/rewind/user questions, files uploads and magic bytes, STT providers, ntfy tool, schedules, skills, global search, artifacts, MCP config/service (including HITL glob permissions), memory, middleware (including CORS `PUT`), providers and `ModelRouter` (including `vision` and `SELECTABLE_MODELS`), preview tokens/server/PIN/Inspect, prototype manager/tools/routes/ZIP, and API routes.
 - **Coverage target**: ≥ 70 % lines in `src/` (excluding `index.ts` and pure types).
 
 Run tests with:
