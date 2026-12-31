@@ -10,6 +10,11 @@ export interface ActiveService {
   status: 'connecting' | 'connected' | 'error' | 'disabled';
   tools: string[];
   error?: string;
+  rules?: {
+    allowTools: string[];
+    denyTools: string[];
+    autoApproveTools: string[];
+  };
 }
 
 /**

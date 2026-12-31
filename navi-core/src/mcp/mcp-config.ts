@@ -147,15 +147,164 @@ export function getMissingRequiredEnv(config: McpServerConfig): string[] {
 }
 
 /**
+ * Iterative glob matcher supporting `*` and `?` without building a RegExp.
+ */
+export function matchesGlob(pattern: string, value: string): boolean {
+  let p = 0;
+  let v = 0;
+  let star = -1;
+  let match = 0;
+
+  while (v < value.length) {
+    if (p < pattern.length && (pattern[p] === '?' || pattern[p] === value[v])) {
+      p += 1;
+      v += 1;
+    } else if (p < pattern.length && pattern[p] === '*') {
+      star = p;
+      match = v;
+      p += 1;
+    } else if (star !== -1) {
+      p = star + 1;
+      match += 1;
+      v = match;
+    } else {
+      return false;
+    }
+  }
+
+  while (p < pattern.length && pattern[p] === '*') {
+    p += 1;
+  }
+  return p === pattern.length;
+}
+
+export interface ParsedToolRule {
+  toolPattern: string;
+  argPattern?: string;
+}
+
+/**
+ * Parses `Tool` or `Tool(argPattern)` permission rules.
+ */
+export function parseToolRule(rule: string): ParsedToolRule {
+  const trimmed = rule.trim();
+  const open = trimmed.indexOf('(');
+  if (open > 0 && trimmed.endsWith(')')) {
+    const toolPattern = trimmed.slice(0, open).trim();
+    const argPattern = trimmed.slice(open + 1, -1).trim();
+    if (toolPattern) {
+      return { toolPattern, argPattern };
+    }
+  }
+  return { toolPattern: trimmed };
+}
+
+function serializeInput(input: unknown): string {
+  if (input === undefined) return '';
+  if (typeof input === 'string') return input;
+  try {
+    return JSON.stringify(input) ?? '';
+  } catch {
+    return String(input);
+  }
+}
+
+function inputCandidates(input: unknown): string[] {
+  const candidates = [serializeInput(input)];
+  if (input && typeof input === 'object') {
+    for (const value of Object.values(input as Record<string, unknown>)) {
+      if (typeof value === 'string') {
+        candidates.push(value);
+      }
+    }
+  }
+  return candidates;
+}
+
+/**
+ * Returns whether a tool call matches a `Tool` or `Tool(argPattern)` rule.
+ */
+export function matchesToolRule(rule: string, toolName: string, input?: unknown): boolean {
+  const parsed = parseToolRule(rule);
+  if (!matchesGlob(parsed.toolPattern, toolName)) return false;
+  const argPattern = parsed.argPattern;
+  if (!argPattern) return true;
+  return inputCandidates(input).some((candidate) => matchesGlob(argPattern, candidate));
+}
+
+type ToolPermission = 'denied' | 'auto-approved' | 'ask-user';
+
+/**
+ * Evaluates HITL permissions for a concrete tool call.
+ *
+ * Precedence: deny rules, allowlist gate, read-only hint, auto-approve rules,
+ * and finally interactive approval.
+ */
+export function evaluateToolPermission(
+  config: McpServerConfig,
+  toolName: string,
+  input?: unknown,
+  readOnlyHint?: boolean,
+): ToolPermission {
+  for (const rule of config.denyTools ?? []) {
+    if (matchesToolRule(rule, toolName, input)) {
+      return 'denied';
+    }
+  }
+
+  const allowRules = config.allowTools ?? [];
+  if (allowRules.length > 0) {
+    let nameMatched = false;
+    let allowedByRule = false;
+    for (const rule of allowRules) {
+      const parsed = parseToolRule(rule);
+      if (!matchesGlob(parsed.toolPattern, toolName)) continue;
+      nameMatched = true;
+      if (!parsed.argPattern) {
+        allowedByRule = true;
+        break;
+      }
+      if (matchesToolRule(rule, toolName, input)) {
+        allowedByRule = true;
+        break;
+      }
+    }
+    if (!nameMatched || !allowedByRule) {
+      return 'denied';
+    }
+  }
+
+  if (readOnlyHint === true) {
+    return 'auto-approved';
+  }
+
+  for (const rule of config.autoApproveTools ?? []) {
+    if (matchesToolRule(rule, toolName, input)) {
+      return 'auto-approved';
+    }
+  }
+
+  return 'ask-user';
+}
+
+/**
  * Returns whether a tool is allowed to be exposed for the given server config.
  */
 export function isToolAllowed(config: McpServerConfig, toolName: string): boolean {
-  if (config.allowTools && config.allowTools.length > 0 && !config.allowTools.includes(toolName)) {
+  const allowRules = config.allowTools ?? [];
+  if (
+    allowRules.length > 0 &&
+    !allowRules.some((rule) => matchesGlob(parseToolRule(rule).toolPattern, toolName))
+  ) {
     return false;
   }
 
-  if (config.denyTools?.includes(toolName)) {
-    return false;
+  for (const rule of config.denyTools ?? []) {
+    const parsed = parseToolRule(rule);
+    if (parsed.argPattern) continue;
+    if (matchesGlob(parsed.toolPattern, toolName)) {
+      return false;
+    }
   }
 
   return true;

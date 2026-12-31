@@ -2,7 +2,12 @@ import type { Tool } from 'ai';
 import { createMCPClient, type MCPClient } from '@ai-sdk/mcp';
 import { Experimental_StdioMCPTransport } from '@ai-sdk/mcp/mcp-stdio';
 import { getLogger } from '../logger/logger.js';
-import { getMissingRequiredEnv, isToolAllowed, type McpServerConfig } from './mcp-config.js';
+import {
+  evaluateToolPermission,
+  getMissingRequiredEnv,
+  isToolAllowed,
+  type McpServerConfig,
+} from './mcp-config.js';
 import type { ActiveService, AvailableTool } from './mcp-types.js';
 import type { ToolExecutor } from './tool-executor.js';
 
@@ -154,6 +159,11 @@ export class McpToolService implements ToolExecutor {
       status: connection.status,
       tools: connection.availableTools.map((tool) => tool.name),
       error: connection.error,
+      rules: {
+        allowTools: [...(connection.config.allowTools ?? [])],
+        denyTools: [...(connection.config.denyTools ?? [])],
+        autoApproveTools: [...(connection.config.autoApproveTools ?? [])],
+      },
     }));
   }
 
@@ -195,17 +205,26 @@ export class McpToolService implements ToolExecutor {
     throw new Error(`Tool not found: ${name}`);
   }
 
-  isToolReadOnly(name: string): boolean {
+  isToolReadOnly(name: string, input?: unknown): boolean {
     for (const connection of this.connections) {
       const tool = connection.availableTools.find((t) => t.name === name);
       if (!tool) continue;
 
-      // Safety guard: a tool excluded by allowTools/denyTools is never
-      // considered read-only, even if it appears in autoApproveTools.
-      if (!isToolAllowed(connection.config, name)) return false;
-      if (tool.readOnlyHint) return true;
-      if (connection.config.autoApproveTools?.includes(name)) return true;
-      return false;
+      return (
+        evaluateToolPermission(connection.config, name, input, tool.readOnlyHint) ===
+        'auto-approved'
+      );
+    }
+
+    return false;
+  }
+
+  isToolCallDenied(name: string, input?: unknown): boolean {
+    for (const connection of this.connections) {
+      const tool = connection.availableTools.find((t) => t.name === name);
+      if (!tool) continue;
+
+      return evaluateToolPermission(connection.config, name, input, tool.readOnlyHint) === 'denied';
     }
 
     return false;
