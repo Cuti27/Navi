@@ -3,6 +3,7 @@ import { setActivePinia, createPinia } from 'pinia';
 import { mountSuspended, mockNuxtImport } from '@nuxt/test-utils/runtime';
 import { flushPromises } from '@vue/test-utils';
 import { ref } from 'vue';
+import { useNuxtApp } from '#imports';
 import { useAgentStore } from '~/stores/agent';
 
 vi.stubGlobal('useRuntimeConfig', () => ({
@@ -20,6 +21,12 @@ const apiMocks = {
   getSession: vi.fn(),
   getPendingApprovals: vi.fn(),
   getProvidersStatus: vi.fn(),
+  getSkills: vi.fn(),
+  markSessionRead: vi.fn(),
+  getSessionArtifacts: vi.fn(),
+  updateSession: vi.fn(),
+  downloadPrototypeZip: vi.fn(),
+  rewindSession: vi.fn(),
 };
 
 vi.mock('../../composables/useNaviApi', () => ({
@@ -33,6 +40,15 @@ const sseChatState = {
   statusMessage: ref<string | null>(null),
   pendingApprovals: ref([]),
   notifyOnFinish: ref(false),
+  queuedMessages: ref([]),
+  openQuestions: ref([]),
+  tokenUsage: ref<{
+    inputTokens: number;
+    outputTokens: number;
+    totalInputTokens: number;
+    totalOutputTokens: number;
+    modelId: string;
+  } | null>(null),
   sendMessage: vi.fn(),
   submitApproval: vi.fn(),
   loadHistory: vi.fn(),
@@ -43,6 +59,13 @@ const sseChatState = {
   stopGeneration: vi.fn(),
   toggleNotifyOnFinish: vi.fn(),
   attachToActiveRun: vi.fn(),
+  loadOpenQuestions: vi.fn(),
+  answerOpenQuestion: vi.fn(),
+  dismissOpenQuestion: vi.fn(),
+  enqueueMessage: vi.fn(),
+  redirectRun: vi.fn(),
+  removeQueuedMessage: vi.fn(),
+  clearQueue: vi.fn(),
 };
 
 vi.mock('../../composables/useSseChat', () => ({
@@ -71,9 +94,20 @@ describe('chat page', () => {
     vi.clearAllMocks();
     routeState.params = { id: 'session-1' };
     routeState.query = {};
+    sseChatState.messages.value = [];
     sseChatState.isStreaming.value = false;
     sseChatState.statusMessage.value = null;
     sseChatState.notifyOnFinish.value = false;
+    sseChatState.queuedMessages.value = [];
+    sseChatState.openQuestions.value = [];
+    sseChatState.tokenUsage.value = null;
+    sseChatState.loadOpenQuestions.mockResolvedValue(undefined);
+    sseChatState.answerOpenQuestion.mockResolvedValue(undefined);
+    sseChatState.dismissOpenQuestion.mockResolvedValue(undefined);
+    sseChatState.enqueueMessage.mockResolvedValue(undefined);
+    sseChatState.redirectRun.mockResolvedValue(undefined);
+    sseChatState.removeQueuedMessage.mockResolvedValue(undefined);
+    sseChatState.clearQueue.mockResolvedValue(undefined);
 
     apiMocks.getSession.mockResolvedValue({
       session: { id: 'session-1', title: 'Chat Test' },
@@ -81,6 +115,34 @@ describe('chat page', () => {
     });
     apiMocks.getPendingApprovals.mockResolvedValue([]);
     apiMocks.getProvidersStatus.mockResolvedValue(providersStatus);
+    apiMocks.getSkills.mockResolvedValue({ skills: [], count: 0 });
+    apiMocks.markSessionRead.mockResolvedValue({
+      sessionId: 'session-1',
+      lastReadAt: '2026-01-01T10:00:00.000Z',
+    });
+    apiMocks.getSessionArtifacts.mockResolvedValue({
+      sessionId: 'session-1',
+      files: [],
+      prototypes: [],
+    });
+    apiMocks.updateSession.mockImplementation(
+      async (id: string, data: { title?: string; modelOverride?: string | null }) => ({
+        id,
+        title: 'Chat Test',
+        contextSummary: null,
+        createdAt: '2026-01-01T10:00:00.000Z',
+        updatedAt: '2026-01-01T10:00:00.000Z',
+        ...data,
+      }),
+    );
+    apiMocks.rewindSession.mockResolvedValue({
+      session: { id: 'session-2', title: 'Rama' },
+      draftText: 'Borrador',
+      copiedCount: 1,
+      parentSessionId: 'session-1',
+      branchedFromMessageId: 'm1',
+    });
+    apiMocks.downloadPrototypeZip.mockResolvedValue(new Blob(['zip'], { type: 'application/zip' }));
   });
 
   it('shows the live status bar while streaming with a status message', async () => {
@@ -245,5 +307,294 @@ describe('chat page', () => {
     const wrapper = await mountChat();
 
     expect(wrapper.find('h1').text()).toBe('Chat Test');
+  });
+
+  it('loads skills, open questions and marks the session as read on open', async () => {
+    apiMocks.getSkills.mockResolvedValue({
+      skills: [
+        {
+          slug: 'review',
+          name: 'Revisar código',
+          description: 'Revisa cambios',
+          command: 'review',
+          tags: [],
+        },
+      ],
+      count: 1,
+    });
+
+    const wrapper = await mountChat();
+
+    expect(apiMocks.getSkills).toHaveBeenCalledTimes(1);
+    expect(sseChatState.loadOpenQuestions).toHaveBeenCalledWith('session-1');
+    expect(apiMocks.markSessionRead).toHaveBeenCalledWith('session-1');
+
+    const textarea = wrapper.find('textarea');
+    await textarea.setValue('/rev');
+    expect(wrapper.find('[data-testid="slash-menu"]').exists()).toBe(true);
+    expect(wrapper.find('[data-testid="slash-menu"]').text()).toContain('/review');
+  });
+
+  it('marks the session as read when streaming transitions from true to false', async () => {
+    await mountChat();
+    apiMocks.markSessionRead.mockClear();
+
+    sseChatState.isStreaming.value = true;
+    await flushPromises();
+    expect(apiMocks.markSessionRead).not.toHaveBeenCalled();
+
+    sseChatState.isStreaming.value = false;
+    await flushPromises();
+    expect(apiMocks.markSessionRead).toHaveBeenCalledWith('session-1');
+  });
+
+  it('shows the branch badge when the session is a branch', async () => {
+    apiMocks.getSession.mockResolvedValue({
+      session: {
+        id: 'session-1',
+        title: 'Chat Test',
+        branchParentSessionId: 'session-parent',
+      },
+      messages: [],
+    });
+
+    const wrapper = await mountChat();
+
+    const badge = wrapper.find('[data-testid="branch-badge"]');
+    expect(badge.exists()).toBe(true);
+    expect(badge.text()).toContain('Rama');
+    expect(badge.attributes('href')).toBe('/chat/session-parent');
+  });
+
+  it('renders model selector options and updates the session model override', async () => {
+    apiMocks.getProvidersStatus.mockResolvedValue({
+      ...providersStatus,
+      selectableModels: [
+        { id: 'alt-model', provider: 'openai', model: 'alt', label: 'Modelo Alterno' },
+      ],
+    });
+    apiMocks.getSession.mockResolvedValue({
+      session: { id: 'session-1', title: 'Chat Test', modelOverride: null },
+      messages: [],
+    });
+
+    const wrapper = await mountChat();
+    const selector = wrapper.find('[data-testid="model-selector"]');
+    expect(selector.exists()).toBe(true);
+    expect(selector.text()).toContain('Por defecto');
+    expect(selector.text()).toContain('Modelo Alterno');
+
+    await selector.setValue('alt-model');
+    await flushPromises();
+    expect(apiMocks.updateSession).toHaveBeenCalledWith('session-1', {
+      modelOverride: 'alt-model',
+    });
+
+    await selector.setValue('');
+    await flushPromises();
+    expect(apiMocks.updateSession).toHaveBeenLastCalledWith('session-1', {
+      modelOverride: null,
+    });
+  });
+
+  it('renders the token pill from session totals and updates with tokenUsage', async () => {
+    apiMocks.getSession.mockResolvedValue({
+      session: {
+        id: 'session-1',
+        title: 'Chat Test',
+        totalInputTokens: 100,
+        totalOutputTokens: 50,
+      },
+      messages: [],
+    });
+
+    const wrapper = await mountChat();
+    const pill = wrapper.find('[data-testid="token-pill"]');
+    expect(pill.exists()).toBe(true);
+    expect(pill.classes()).toContain('tabular-nums');
+    expect(pill.text()).toContain('150');
+
+    sseChatState.tokenUsage.value = {
+      inputTokens: 20,
+      outputTokens: 30,
+      totalInputTokens: 120,
+      totalOutputTokens: 80,
+      modelId: 'gpt',
+    };
+    await flushPromises();
+    expect(wrapper.find('[data-testid="token-pill"]').text()).toContain('200');
+  });
+
+  it('opens the artifacts drawer and loads session artifacts', async () => {
+    apiMocks.getSessionArtifacts.mockResolvedValue({
+      sessionId: 'session-1',
+      files: [
+        {
+          id: 'file-1',
+          sessionId: 'session-1',
+          mediaType: 'image/png',
+          fileName: 'captura.png',
+          size: 1024,
+          createdAt: '2026-01-01T10:00:00.000Z',
+          url: '/api/v1/files/file-1',
+        },
+      ],
+      prototypes: [
+        {
+          slug: 'panel-sensores',
+          title: 'Panel de sensores',
+          description: 'Demo',
+          entryFile: 'index.html',
+          fileCount: 2,
+          protected: false,
+          previewUrl: 'https://preview.example/p/panel-sensores/token/',
+          previewExpiresAt: '2026-01-02T10:00:00.000Z',
+          createdAt: '2026-01-01T10:00:00.000Z',
+          updatedAt: '2026-01-01T10:00:00.000Z',
+        },
+      ],
+    });
+
+    const wrapper = await mountChat();
+    expect(wrapper.find('[data-testid="artifacts-drawer"]').exists()).toBe(false);
+
+    await wrapper.find('[data-testid="artifacts-button"]').trigger('click');
+    await flushPromises();
+
+    expect(apiMocks.getSessionArtifacts).toHaveBeenCalledWith('session-1');
+    expect(wrapper.find('[data-testid="artifacts-drawer"]').exists()).toBe(true);
+    expect(wrapper.text()).toContain('Panel de sensores');
+    expect(wrapper.text()).toContain('captura.png');
+
+    await wrapper.find('[data-testid="artifacts-close-button"]').trigger('click');
+    expect(wrapper.find('[data-testid="artifacts-drawer"]').exists()).toBe(false);
+  });
+
+  it('shows the queue bar and removes or clears queued messages', async () => {
+    sseChatState.queuedMessages.value = [
+      { id: 'q1', message: 'Primer pendiente', attachmentIds: [], enqueuedAt: '' },
+      { id: 'q2', message: 'Segundo pendiente', attachmentIds: [], enqueuedAt: '' },
+    ] as never;
+
+    const wrapper = await mountChat();
+    const queueBar = wrapper.find('[data-testid="queue-bar"]');
+    expect(queueBar.exists()).toBe(true);
+    expect(queueBar.text()).toContain('Primer pendiente');
+    expect(queueBar.text()).toContain('Segundo pendiente');
+
+    await wrapper.findAll('[data-testid="remove-queued-button"]')[0].trigger('click');
+    await flushPromises();
+    expect(sseChatState.removeQueuedMessage).toHaveBeenCalledWith('session-1', 'q1');
+
+    await wrapper.find('[data-testid="clear-queue-button"]').trigger('click');
+    await flushPromises();
+    expect(sseChatState.clearQueue).toHaveBeenCalledWith('session-1');
+  });
+
+  it('hides the queue bar when there are no queued messages', async () => {
+    const wrapper = await mountChat();
+    expect(wrapper.find('[data-testid="queue-bar"]').exists()).toBe(false);
+  });
+
+  it('renders inline QuestionCard and answers or dismisses questions', async () => {
+    sseChatState.openQuestions.value = [
+      {
+        id: 'question-1',
+        sessionId: 'session-1',
+        title: '¿Qué estilo prefieres?',
+        prompt: 'Elige una opción',
+        options: [
+          { id: 'opt-a', label: 'Minimalista' },
+          { id: 'opt-b', label: 'Detallado' },
+        ],
+        recommendedOptionId: 'opt-a',
+        allowFreeText: true,
+        requiresTap: false,
+        status: 'open',
+        createdAt: '2026-01-01T10:00:00.000Z',
+      },
+    ] as never;
+
+    const wrapper = await mountChat();
+    const card = wrapper.find('[data-testid="question-card"]');
+    expect(card.exists()).toBe(true);
+    expect(card.text()).toContain('¿Qué estilo prefieres?');
+
+    await wrapper.findAll('[data-testid="question-option"]')[0].trigger('click');
+    await wrapper.find('[data-testid="question-answer-button"]').trigger('click');
+    await flushPromises();
+    expect(sseChatState.answerOpenQuestion).toHaveBeenCalledWith('question-1', {
+      selectedOptionId: 'opt-a',
+    });
+
+    await wrapper.find('[data-testid="question-dismiss-button"]').trigger('click');
+    await flushPromises();
+    expect(sseChatState.dismissOpenQuestion).toHaveBeenCalledWith('question-1');
+  });
+
+  it('queues and redirects messages from the mid-run composer', async () => {
+    sseChatState.isStreaming.value = true;
+    sseChatState.statusMessage.value = 'Pensando...';
+
+    const wrapper = await mountChat();
+    const textarea = wrapper.find('textarea');
+    expect(wrapper.find('[data-testid="queue-button"]').exists()).toBe(true);
+    expect(wrapper.find('[data-testid="redirect-button"]').exists()).toBe(true);
+
+    await textarea.setValue('Siguiente paso');
+    await wrapper.find('[data-testid="queue-button"]').trigger('click');
+    await flushPromises();
+    expect(sseChatState.enqueueMessage).toHaveBeenCalledWith('session-1', 'Siguiente paso', []);
+    expect((textarea.element as HTMLTextAreaElement).value).toBe('');
+
+    await textarea.setValue('Cambiar rumbo');
+    await wrapper.find('[data-testid="redirect-button"]').trigger('click');
+    await flushPromises();
+    expect(sseChatState.redirectRun).toHaveBeenCalledWith('session-1', 'Cambiar rumbo', []);
+    expect((textarea.element as HTMLTextAreaElement).value).toBe('');
+  });
+
+  it('rewinds a user message and navigates to the branched session with draft', async () => {
+    sseChatState.messages.value = [{ id: 'm1', role: 'user', content: 'Hola' }] as never;
+    apiMocks.rewindSession.mockResolvedValue({
+      session: { id: 'session-2', title: 'Rama' },
+      draftText: 'Hola borrador',
+      copiedCount: 1,
+      parentSessionId: 'session-1',
+      branchedFromMessageId: 'm1',
+    });
+
+    const wrapper = await mountChat();
+    const pushSpy = vi.spyOn(useNuxtApp().$router, 'push').mockResolvedValue(undefined);
+
+    await wrapper.find('[data-testid="rewind-button"]').trigger('click');
+    await flushPromises();
+
+    expect(apiMocks.rewindSession).toHaveBeenCalledWith('session-1', { messageId: 'm1' });
+    expect(pushSpy).toHaveBeenCalledWith({
+      path: '/chat/session-2',
+      query: { draft: 'Hola borrador' },
+    });
+    pushSpy.mockRestore();
+  });
+
+  it('rewinds without draft query when draftText is empty', async () => {
+    sseChatState.messages.value = [{ id: 'm1', role: 'user', content: 'Hola' }] as never;
+    apiMocks.rewindSession.mockResolvedValue({
+      session: { id: 'session-2', title: 'Rama' },
+      draftText: '',
+      copiedCount: 0,
+      parentSessionId: 'session-1',
+      branchedFromMessageId: 'm1',
+    });
+
+    const wrapper = await mountChat();
+    const pushSpy = vi.spyOn(useNuxtApp().$router, 'push').mockResolvedValue(undefined);
+
+    await wrapper.find('[data-testid="rewind-button"]').trigger('click');
+    await flushPromises();
+
+    expect(pushSpy).toHaveBeenCalledWith({ path: '/chat/session-2', query: {} });
+    pushSpy.mockRestore();
   });
 });
