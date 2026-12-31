@@ -16,6 +16,7 @@ mockNuxtImport('useRoute', () => () => routeState);
 
 const mockApi = vi.hoisted(() => ({
   createSession: vi.fn(),
+  ensurePrototypeSession: vi.fn(),
 }));
 
 vi.mock('../../composables/useNaviApi', () => ({
@@ -31,6 +32,7 @@ describe('chat index page', () => {
     setActivePinia(createPinia());
     vi.clearAllMocks();
     mockApi.createSession.mockReset();
+    mockApi.ensurePrototypeSession.mockReset();
     routeState.query = {};
     mockApi.createSession.mockResolvedValue({
       id: 'session-1',
@@ -58,6 +60,41 @@ describe('chat index page', () => {
     await flushPromises();
 
     expect(mockApi.createSession).toHaveBeenCalledTimes(1);
+    expect(mockApi.createSession).toHaveBeenCalledWith('Prototipo: demo');
+    expect(replaceSpy).toHaveBeenCalledWith({
+      path: '/chat/session-1',
+      query: { draft: 'Revisa este prototipo' },
+    });
+  });
+
+  it('reuses the canonical prototype session when ensurePrototypeSession succeeds', async () => {
+    routeState.query = { slug: 'demo', draft: 'Revisa este prototipo' };
+    mockApi.ensurePrototypeSession.mockResolvedValue({
+      sessionId: 'session-demo',
+      created: false,
+    });
+
+    const { default: ChatIndexPage } = await import('../../pages/chat/index.vue');
+    await mountSuspended(ChatIndexPage);
+    await flushPromises();
+
+    expect(mockApi.ensurePrototypeSession).toHaveBeenCalledWith('demo');
+    expect(mockApi.createSession).not.toHaveBeenCalled();
+    expect(replaceSpy).toHaveBeenCalledWith({
+      path: '/chat/session-demo',
+      query: { draft: 'Revisa este prototipo' },
+    });
+  });
+
+  it('falls back to createSession when ensurePrototypeSession returns 404', async () => {
+    routeState.query = { slug: 'demo', draft: 'Revisa este prototipo' };
+    mockApi.ensurePrototypeSession.mockRejectedValue({ statusCode: 404 });
+
+    const { default: ChatIndexPage } = await import('../../pages/chat/index.vue');
+    await mountSuspended(ChatIndexPage);
+    await flushPromises();
+
+    expect(mockApi.ensurePrototypeSession).toHaveBeenCalledWith('demo');
     expect(mockApi.createSession).toHaveBeenCalledWith('Prototipo: demo');
     expect(replaceSpy).toHaveBeenCalledWith({
       path: '/chat/session-1',

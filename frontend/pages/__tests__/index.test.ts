@@ -401,5 +401,111 @@ describe('index page', () => {
       expect(wrapper.find('[data-testid="session-unread-badge"]').exists()).toBe(true);
       expect(wrapper.find('[data-testid="session-question-badge"]').exists()).toBe(true);
     });
+    wrapper.unmount();
+  });
+
+  it('reconciles snapshots resetting absent sessions to idle and syncing agent state', async () => {
+    mockApi.getSessions.mockResolvedValue([
+      buildSession({ id: 's1', title: 'Sesión viva', runState: 'thinking' }),
+      buildSession({ id: 's2', title: 'Sesión ausente', runState: 'tool-calling' }),
+    ]);
+    mockApi.openSessionsEvents.mockResolvedValue(
+      createSseResponse([
+        {
+          event: 'snapshot',
+          data: JSON.stringify([{ sessionId: 's1', runState: 'idle', statusMessage: null }]),
+        },
+      ]),
+    );
+
+    const { default: IndexPage } = await import('../../pages/index.vue');
+    const wrapper = await mountSuspended(IndexPage);
+    await flushPromises();
+
+    const agent = useAgentStore();
+    await vi.waitFor(() => {
+      expect(agent.state).toBe('idle');
+    });
+    expect(wrapper.text()).not.toContain('TRABAJANDO');
+    wrapper.unmount();
+  });
+
+  it('updates agent state from session-status events and returns to idle', async () => {
+    mockApi.getSessions.mockResolvedValue([buildSession()]);
+    let streamController!: ReadableStreamDefaultController<Uint8Array>;
+    const stream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        streamController = controller;
+      },
+    });
+    mockApi.openSessionsEvents.mockResolvedValue(
+      new Response(stream, { headers: { 'Content-Type': 'text/event-stream' } }),
+    );
+
+    const { default: IndexPage } = await import('../../pages/index.vue');
+    const wrapper = await mountSuspended(IndexPage);
+    await flushPromises();
+    const agent = useAgentStore();
+
+    const encoder = new TextEncoder();
+    const pushStatus = (runState: string) => {
+      streamController.enqueue(
+        encoder.encode(
+          `event: session-status\ndata: ${JSON.stringify({
+            sessionId: 's1',
+            runState,
+            statusMessage: null,
+          })}\n\n`,
+        ),
+      );
+    };
+
+    pushStatus('thinking');
+    await vi.waitFor(() => {
+      expect(agent.state).toBe('thinking');
+    });
+
+    pushStatus('tool-calling');
+    await vi.waitFor(() => {
+      expect(agent.state).toBe('tool-calling');
+    });
+
+    pushStatus('idle');
+    await vi.waitFor(() => {
+      expect(agent.state).toBe('idle');
+    });
+
+    wrapper.unmount();
+  });
+
+  it('shows an inline error when deleting a session fails and reloads after success', async () => {
+    const session = buildSession();
+    mockApi.getSessions.mockResolvedValue([session]);
+    mockApi.deleteSession.mockRejectedValueOnce(new Error('network'));
+    const consoleErrorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+
+    const { default: IndexPage } = await import('../../pages/index.vue');
+    const wrapper = await mountSuspended(IndexPage);
+    await flushPromises();
+
+    await wrapper.find('[data-testid="session-delete-button"]').trigger('click');
+    await flushPromises();
+
+    const banner = wrapper.find('[data-testid="delete-session-error"]');
+    expect(banner.exists()).toBe(true);
+    expect(banner.text()).toContain('No se pudo eliminar la conversación');
+    expect(mockApi.deleteSession).toHaveBeenCalledWith('s1');
+    expect(mockApi.getSessions).toHaveBeenCalledTimes(1);
+
+    mockApi.deleteSession.mockResolvedValueOnce(undefined);
+    await wrapper.find('[data-testid="session-delete-button"]').trigger('click');
+    await flushPromises();
+
+    expect(mockApi.deleteSession).toHaveBeenCalledTimes(2);
+    expect(mockApi.getSessions).toHaveBeenCalledTimes(2);
+    expect(wrapper.find('[data-testid="delete-session-error"]').exists()).toBe(false);
+
+    consoleErrorSpy.mockRestore();
+    wrapper.unmount();
   });
 });

@@ -591,14 +591,31 @@ test.describe('chat page', () => {
           previewExpiresAt: new Date(Date.now() + 86400000).toISOString(),
           createdAt: new Date().toISOString(),
           updatedAt: new Date().toISOString(),
+          files: [{ path: 'index.html', size: 120 }],
         },
       ],
     };
+    const fileContent = '<!doctype html>\n<h1>Panel de sensores</h1>';
     await page.route(`**/api/v1/sessions/${SESSION_ID}/artifacts`, async (route) => {
       await route.fulfill({
         status: 200,
         contentType: 'application/json',
         body: JSON.stringify(artifacts),
+      });
+    });
+    await page.route('**/api/v1/prototypes/panel-sensores/file**', async (route) => {
+      const requestUrl = new URL(route.request().url());
+      const requestedPath = requestUrl.searchParams.get('path') ?? 'index.html';
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          slug: 'panel-sensores',
+          path: requestedPath,
+          content: fileContent,
+          size: fileContent.length,
+          mediaType: 'text/html',
+        }),
       });
     });
 
@@ -612,6 +629,13 @@ test.describe('chat page', () => {
     await expect(drawer).toContainText('panel-sensores');
     await expect(drawer).toContainText('PROTEGIDO');
     await expect(drawer).toContainText('captura.png');
+    await expect(drawer).toContainText('Ficheros de código');
+
+    await page.getByTestId('artifact-proto-file').first().click();
+    const codeViewer = page.getByTestId('artifact-code-viewer');
+    await expect(codeViewer).toBeVisible({ timeout: 5000 });
+    await expect(codeViewer).toContainText('index.html');
+    await expect(codeViewer).toContainText('Panel de sensores');
 
     await page.getByTestId('artifacts-close-button').click();
     await expect(page.getByTestId('artifacts-drawer')).toHaveCount(0);

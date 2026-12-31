@@ -139,6 +139,52 @@ describe('useNaviApi', () => {
     });
   });
 
+  it('ensurePrototypeSession posts to the encoded slug session endpoint', async () => {
+    const ensured = { sessionId: 'session-demo', created: false };
+    const mockFetch = vi.fn().mockResolvedValue(ensured);
+    vi.stubGlobal('$fetch', mockFetch);
+
+    const { useNaviApi } = await import('../useNaviApi');
+    const api = useNaviApi();
+    const result = await api.ensurePrototypeSession('demo card');
+
+    expect(result).toEqual(ensured);
+    expect(mockFetch).toHaveBeenCalledWith('/prototypes/demo%20card/session', {
+      baseURL: apiBase,
+      method: 'POST',
+      headers: {
+        Authorization: 'Bearer test-token',
+        'Content-Type': 'application/json',
+      },
+    });
+  });
+
+  it('getPrototypeFile fetches a prototype file by path query', async () => {
+    const file = {
+      slug: 'demo',
+      path: 'src/index.html',
+      content: '<h1>Hola</h1>',
+      size: 14,
+      mediaType: 'text/html',
+    };
+    const mockFetch = vi.fn().mockResolvedValue(file);
+    vi.stubGlobal('$fetch', mockFetch);
+
+    const { useNaviApi } = await import('../useNaviApi');
+    const api = useNaviApi();
+    const result = await api.getPrototypeFile('demo/card', 'src/index.html');
+
+    expect(result).toEqual(file);
+    expect(mockFetch).toHaveBeenCalledWith('/prototypes/demo%2Fcard/file', {
+      baseURL: apiBase,
+      query: { path: 'src/index.html' },
+      headers: {
+        Authorization: 'Bearer test-token',
+        'Content-Type': 'application/json',
+      },
+    });
+  });
+
   it('getSession requests session detail including activeRun type', async () => {
     const payload = { session: { id: 's1', title: 'Chat' }, messages: [], activeRun: null };
     const mockFetch = vi.fn().mockResolvedValue(payload);

@@ -18,6 +18,7 @@ const mockApi = vi.hoisted(() => ({
   clearPrototypePin: vi.fn(),
   downloadPrototypeZip: vi.fn(),
   createSession: vi.fn(),
+  ensurePrototypeSession: vi.fn(),
 }));
 
 vi.mock('../../composables/useNaviApi', () => ({
@@ -65,6 +66,7 @@ describe('prototypes page', () => {
     mockApi.downloadPrototypeZip.mockResolvedValue(
       new Blob(['zip-content'], { type: 'application/zip' }),
     );
+    mockApi.ensurePrototypeSession.mockReset();
     mockApi.createSession.mockResolvedValue({
       id: 'session-1',
       title: 'Prototipo: Panel de sensores',
@@ -363,6 +365,53 @@ describe('prototypes page', () => {
     await wrapper.find('[data-testid="edit-with-navi-button"]').trigger('click');
     await flushPromises();
 
+    expect(mockApi.createSession).toHaveBeenCalledWith('Prototipo: Panel de sensores');
+    expect(pushSpy).toHaveBeenCalledWith({
+      path: '/chat/session-1',
+      query: {
+        draft:
+          'Quiero modificar el prototipo "demo" (Panel de sensores). Lee primero sus archivos y dime qué cambios aplicamos: ',
+      },
+    });
+  });
+
+  it('reuses the canonical prototype session when Editar con Navi succeeds', async () => {
+    const proto = buildPrototype();
+    mockApi.getPrototypes.mockResolvedValue([proto]);
+    mockApi.ensurePrototypeSession.mockResolvedValue({ sessionId: 'session-demo', created: false });
+    const pushSpy = vi.spyOn(useNuxtApp().$router, 'push').mockResolvedValue(undefined);
+
+    const { default: PrototypesPage } = await import('../../pages/prototypes.vue');
+    const wrapper = await mountSuspended(PrototypesPage);
+    await flushPromises();
+
+    await wrapper.find('[data-testid="edit-with-navi-button"]').trigger('click');
+    await flushPromises();
+
+    expect(mockApi.ensurePrototypeSession).toHaveBeenCalledWith('demo');
+    expect(mockApi.createSession).not.toHaveBeenCalled();
+    expect(pushSpy).toHaveBeenCalledWith({
+      path: '/chat/session-demo',
+      query: {
+        draft:
+          'Quiero modificar el prototipo "demo" (Panel de sensores). Lee primero sus archivos y dime qué cambios aplicamos: ',
+      },
+    });
+  });
+
+  it('falls back to creating a session when ensurePrototypeSession returns 404', async () => {
+    mockApi.getPrototypes.mockResolvedValue([buildPrototype()]);
+    mockApi.ensurePrototypeSession.mockRejectedValue({ statusCode: 404 });
+    const pushSpy = vi.spyOn(useNuxtApp().$router, 'push').mockResolvedValue(undefined);
+
+    const { default: PrototypesPage } = await import('../../pages/prototypes.vue');
+    const wrapper = await mountSuspended(PrototypesPage);
+    await flushPromises();
+
+    await wrapper.find('[data-testid="edit-with-navi-button"]').trigger('click');
+    await flushPromises();
+
+    expect(mockApi.ensurePrototypeSession).toHaveBeenCalledWith('demo');
     expect(mockApi.createSession).toHaveBeenCalledWith('Prototipo: Panel de sensores');
     expect(pushSpy).toHaveBeenCalledWith({
       path: '/chat/session-1',

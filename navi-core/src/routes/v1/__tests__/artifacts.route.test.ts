@@ -80,6 +80,10 @@ describe('createArtifactsRoute', () => {
         previewExpiresAt: '2026-01-02T11:00:00Z',
         createdAt: '2026-01-01T11:30:00Z',
         updatedAt: '2026-01-01T11:45:00Z',
+        files: [
+          { path: 'index.html', size: 120 },
+          { path: 'styles.css', size: 45 },
+        ],
       },
     ];
     const listSessionPrototypes = vi.fn().mockResolvedValue(prototypes);

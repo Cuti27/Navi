@@ -35,8 +35,6 @@ import { createRateLimiter } from './middleware/rate-limiter.js';
 import { createBodySizeLimit } from './middleware/body-size-limit.js';
 import { createSecurityHeaders } from './middleware/security-headers.js';
 import { createApiCors } from './middleware/cors.js';
-import { bodyLimit } from 'hono/body-limit';
-import { getMaxBodySize } from './config/limits.js';
 import { createDb } from './db/client.js';
 import { DrizzleSessionRepository } from './db/repositories/session.repository.js';
 import { DrizzleMessageRepository } from './db/repositories/message.repository.js';
@@ -253,24 +251,6 @@ app.use('/api/v1/*', rateLimit);
 const bodySizeLimit = createBodySizeLimit();
 app.use('/api/v1/*', bodySizeLimit);
 
-// Real streaming enforcement (the middleware above only checks the declared
-// content-length, which chunked requests can bypass).
-const maxBodySize = getMaxBodySize();
-app.use(
-  '/api/v1/*',
-  bodyLimit({
-    maxSize: maxBodySize,
-    onError: (c) =>
-      c.json(
-        {
-          error: 'Payload Too Large',
-          message: `Request body exceeds the maximum size of ${maxBodySize} bytes`,
-        },
-        413,
-      ),
-  }),
-);
-
 app.use('/api/v1/*', requestLogger);
 app.use('/api/v1/*', masterAuth);
 
@@ -302,23 +282,26 @@ app.route(
     },
     listSessionPrototypes: async (sessionId) => {
       const prototypes = await prototypeManager.list();
-      return prototypes
-        .filter((prototype) => prototype.sessionId === sessionId)
-        .map((prototype) => {
-          const link = previewTokenService.createPreviewLink(prototype.slug);
-          return {
-            slug: prototype.slug,
-            title: prototype.title,
-            description: prototype.description,
-            entryFile: prototype.entryFile,
-            fileCount: prototype.fileCount,
-            protected: prototype.protected,
-            previewUrl: link.previewUrl,
-            previewExpiresAt: link.expiresAt,
-            createdAt: prototype.createdAt,
-            updatedAt: prototype.updatedAt,
-          };
-        });
+      return Promise.all(
+        prototypes
+          .filter((prototype) => prototype.sessionId === sessionId)
+          .map(async (prototype) => {
+            const link = previewTokenService.createPreviewLink(prototype.slug);
+            return {
+              slug: prototype.slug,
+              title: prototype.title,
+              description: prototype.description,
+              entryFile: prototype.entryFile,
+              fileCount: prototype.fileCount,
+              protected: prototype.protected,
+              previewUrl: link.previewUrl,
+              previewExpiresAt: link.expiresAt,
+              createdAt: prototype.createdAt,
+              updatedAt: prototype.updatedAt,
+              files: await prototypeManager.listFilesWithSizes(prototype.slug),
+            };
+          }),
+      );
     },
     getSttStatus: () => sttStatus,
     getNtfyStatus: () => ntfyService.getStatus(),

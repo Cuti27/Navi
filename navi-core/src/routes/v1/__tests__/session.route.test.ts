@@ -330,6 +330,22 @@ describe('createSessionRoute run state, events and stream', () => {
     });
   });
 
+  it('DELETE /sessions/:id cancels the active run before deleting', async () => {
+    const sessionId = randomUUID();
+    vi.mocked(sessionRepo.getById).mockResolvedValue(fakeSession(sessionId));
+    runManager.startRun(sessionId);
+    expect(runManager.getActiveRun(sessionId)).not.toBeNull();
+    const cancelSpy = vi.spyOn(runManager, 'cancelRun');
+
+    const res = await app.request(`/sessions/${sessionId}`, { method: 'DELETE' });
+    expect(res.status).toBe(204);
+    expect(cancelSpy).toHaveBeenCalledWith(sessionId);
+    expect(sessionRepo.delete).toHaveBeenCalledWith(sessionId);
+    expect(cancelSpy.mock.invocationCallOrder[0]).toBeLessThan(
+      vi.mocked(sessionRepo.delete).mock.invocationCallOrder[0]!,
+    );
+  });
+
   it('GET /sessions/:id includes the activeRun snapshot or null', async () => {
     const sessionId = randomUUID();
     vi.mocked(sessionRepo.getById).mockResolvedValue(fakeSession(sessionId));
@@ -360,6 +376,7 @@ describe('createSessionRoute run state, events and stream', () => {
     const res = await app.request(`/sessions/${sessionId}/stream`);
     expect(res.status).toBe(200);
     expect(res.headers.get('Content-Type')).toBe('text/event-stream');
+    expect(res.headers.get('X-Accel-Buffering')).toBe('no');
     expect(await res.text()).toBe('event: done\ndata: {"reason":"complete","pendingCount":0}\n\n');
 
     const streamActiveRun = vi.fn().mockResolvedValue(
@@ -388,6 +405,7 @@ describe('createSessionRoute run state, events and stream', () => {
     expect(res.headers.get('Content-Type')).toBe('text/event-stream');
     expect(res.headers.get('Cache-Control')).toBe('no-cache, no-transform');
     expect(res.headers.get('Connection')).toBe('keep-alive');
+    expect(res.headers.get('X-Accel-Buffering')).toBe('no');
 
     const reader = res.body!.getReader();
     try {

@@ -299,9 +299,28 @@ async function editWithNavi(proto: PrototypeSummary) {
   clearMessages(proto.slug);
   clearPinError(proto.slug);
   try {
-    const session = await api.createSession(`Prototipo: ${proto.title}`);
+    let targetSessionId: string | undefined;
+    if (typeof api.ensurePrototypeSession === 'function') {
+      try {
+        const ensured = await api.ensurePrototypeSession(proto.slug);
+        if (ensured && typeof ensured.sessionId === 'string' && ensured.sessionId) {
+          proto.sessionId = ensured.sessionId;
+          targetSessionId = ensured.sessionId;
+        }
+      } catch (err) {
+        if (getStatusCode(err) !== 404) throw err;
+      }
+    }
+    if (!targetSessionId) {
+      if (proto.sessionId) {
+        targetSessionId = proto.sessionId;
+      } else {
+        const session = await api.createSession(`Prototipo: ${proto.title}`);
+        targetSessionId = session.id;
+      }
+    }
     await router.push({
-      path: `/chat/${session.id}`,
+      path: `/chat/${targetSessionId}`,
       query: {
         draft: `Quiero modificar el prototipo "${proto.slug}" (${proto.title}). Lee primero sus archivos y dime qué cambios aplicamos: `,
       },

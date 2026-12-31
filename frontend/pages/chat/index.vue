@@ -19,14 +19,43 @@ const slug = computed(() => {
   return typeof value === 'string' ? value : '';
 });
 
+function getStatusCode(err: unknown): number | undefined {
+  if (!err || typeof err !== 'object') return undefined;
+  const candidate = err as {
+    statusCode?: number;
+    status?: number;
+    response?: { status?: number };
+  };
+  return candidate.statusCode ?? candidate.status ?? candidate.response?.status;
+}
+
 async function createConversation() {
   if (isCreating.value) return;
   isCreating.value = true;
   error.value = '';
   try {
-    const session = await api.createSession(slug.value ? `Prototipo: ${slug.value}` : undefined);
+    let targetSessionId: string | undefined;
+    if (slug.value) {
+      if (typeof api.ensurePrototypeSession === 'function') {
+        try {
+          const ensured = await api.ensurePrototypeSession(slug.value);
+          if (ensured && typeof ensured.sessionId === 'string' && ensured.sessionId) {
+            targetSessionId = ensured.sessionId;
+          }
+        } catch (err) {
+          if (getStatusCode(err) !== 404) throw err;
+        }
+      }
+      if (!targetSessionId) {
+        const session = await api.createSession(`Prototipo: ${slug.value}`);
+        targetSessionId = session.id;
+      }
+    } else {
+      const session = await api.createSession(undefined);
+      targetSessionId = session.id;
+    }
     await router.replace({
-      path: `/chat/${session.id}`,
+      path: `/chat/${targetSessionId}`,
       query: draft.value ? { draft: draft.value } : {},
     });
   } catch (err) {

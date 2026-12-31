@@ -125,7 +125,12 @@ export function createPrototypeTools(
       }) => {
         try {
           await prototypeManager.writeFiles(slug, files);
-          return await prototypeManager.get(slug);
+          const current = await prototypeManager.get(slug);
+          if (options?.sessionId && !current.sessionId) {
+            await prototypeManager.setSessionId(slug, options.sessionId);
+            return await prototypeManager.get(slug);
+          }
+          return current;
         } catch (err) {
           return { error: errorMessage(err) };
         }

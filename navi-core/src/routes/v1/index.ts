@@ -129,7 +129,12 @@ export function createV1Routes(options: V1RoutesOptions) {
     );
   }
   if (options.prototypeManager && options.previewTokenService) {
-    app.route('/', createPrototypeRoute(options.prototypeManager, options.previewTokenService));
+    app.route(
+      '/',
+      createPrototypeRoute(options.prototypeManager, options.previewTokenService, {
+        sessionRepository: options.sessionRepository,
+      }),
+    );
   }
 
   if (process.env.NODE_ENV && process.env.NODE_ENV !== 'production') {

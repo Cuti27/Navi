@@ -2,6 +2,7 @@ import type {
   ActiveRunSnapshot,
   ApprovalSubmission,
   CreateScheduleInput,
+  EnsurePrototypeSessionResponse,
   ForYouResponse,
   GlobalSearchResult,
   McpService,
@@ -9,6 +10,7 @@ import type {
   Message,
   PendingApproval,
   PromotePrototypeResponse,
+  PrototypeFileContent,
   PrototypeSummary,
   PreviewTokenResponse,
   ProvidersStatus,
@@ -321,6 +323,25 @@ export function useNaviApi() {
     );
   }
 
+  async function ensurePrototypeSession(slug: string): Promise<EnsurePrototypeSessionResponse> {
+    return $fetch<EnsurePrototypeSessionResponse>(
+      `/prototypes/${encodeURIComponent(slug)}/session`,
+      {
+        baseURL,
+        method: 'POST',
+        headers: authHeaders(),
+      },
+    );
+  }
+
+  async function getPrototypeFile(slug: string, filePath: string): Promise<PrototypeFileContent> {
+    return $fetch<PrototypeFileContent>(`/prototypes/${encodeURIComponent(slug)}/file`, {
+      baseURL,
+      query: { path: filePath },
+      headers: authHeaders(),
+    });
+  }
+
   async function downloadPrototypeZip(slug: string): Promise<Blob> {
     const response = await fetch(`${baseURL}/prototypes/${encodeURIComponent(slug)}/download`, {
       method: 'GET',
@@ -570,6 +591,8 @@ export function useNaviApi() {
     deletePrototype,
     setPrototypePin,
     clearPrototypePin,
+    ensurePrototypeSession,
+    getPrototypeFile,
     downloadPrototypeZip,
     getForYou,
     getSessionQuestions,
