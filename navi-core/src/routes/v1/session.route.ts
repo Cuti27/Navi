@@ -32,6 +32,7 @@ const SSE_HEADERS = {
   'Content-Type': 'text/event-stream',
   'Cache-Control': 'no-cache, no-transform',
   Connection: 'keep-alive',
+  'X-Accel-Buffering': 'no',
 };
 
 const SessionRunStateSchema = z.enum([
@@ -452,6 +453,7 @@ export function createSessionRoute(
     if (!existing) {
       return c.json({ error: 'Session not found' }, 404);
     }
+    runManager?.cancelRun(id);
     await sessionRepository.delete(id);
     return new Response(null, { status: 204 });
   });
