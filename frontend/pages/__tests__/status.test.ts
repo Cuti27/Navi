@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { mountSuspended } from '@nuxt/test-utils/runtime';
 import { flushPromises } from '@vue/test-utils';
-import type { McpService, McpTool, ProvidersStatus } from '~/lib/types';
+import type { McpService, McpTool, ProvidersStatus, SkillSummary } from '~/lib/types';
 
 vi.stubGlobal('useRuntimeConfig', () => ({
   public: { apiBase: 'http://localhost:3000/api/v1' },
@@ -12,6 +12,8 @@ const mockApi = vi.hoisted(() => ({
   getMcpServices: vi.fn(),
   getMcpTools: vi.fn(),
   toggleMcpTool: vi.fn(),
+  getSkills: vi.fn(),
+  reloadSkills: vi.fn(),
 }));
 
 vi.mock('../../composables/useNaviApi', () => ({
@@ -68,6 +70,18 @@ function buildServices(): McpService[] {
   ];
 }
 
+function buildSkills(): SkillSummary[] {
+  return [
+    {
+      slug: 'deploy',
+      name: 'Despliegue',
+      description: 'Publica la aplicación en el servidor',
+      command: 'deploy',
+      tags: ['ops', 'produccion'],
+    },
+  ];
+}
+
 function buildTools(): McpTool[] {
   return [
     {
@@ -98,6 +112,8 @@ describe('status page', () => {
       const tool = buildTools().find((item) => item.name === name);
       return { ...tool!, enabled };
     });
+    mockApi.getSkills.mockResolvedValue({ skills: [], count: 0 });
+    mockApi.reloadSkills.mockResolvedValue({ skills: [], count: 0 });
     consoleErrorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
   });
 
@@ -257,5 +273,173 @@ describe('status page', () => {
 
     expect(mockApi.getProvidersStatus).toHaveBeenCalledTimes(2);
     expect(wrapper.find('[data-testid="status-models"]').exists()).toBe(true);
+  });
+
+  it('renders selectable models when available', async () => {
+    mockApi.getProvidersStatus.mockResolvedValue(
+      buildProviders({
+        selectableModels: [
+          {
+            id: 'opencode/deepseek-v4.1-flash',
+            provider: 'opencode',
+            model: 'deepseek-v4.1-flash',
+            label: 'DeepSeek Flash',
+            role: 'assistant',
+          },
+          {
+            id: 'google/gemini-2.0-flash',
+            provider: 'google',
+            model: 'gemini-2.0-flash',
+            label: 'Gemini Flash',
+          },
+        ],
+      }),
+    );
+
+    const { default: StatusPage } = await import('../../pages/status.vue');
+    const wrapper = await mountSuspended(StatusPage);
+    await flushPromises();
+
+    const block = wrapper.find('[data-testid="status-selectable-models"]');
+    expect(block.exists()).toBe(true);
+    expect(block.text()).toContain('DeepSeek Flash');
+    expect(block.text()).toContain('opencode/deepseek-v4.1-flash');
+    expect(block.text()).toContain('assistant');
+    expect(block.text()).toContain('Gemini Flash');
+    expect(block.text()).toContain('google/gemini-2.0-flash');
+  });
+
+  it('hides selectable models and vocabulary badge when there is nothing to show', async () => {
+    const { default: StatusPage } = await import('../../pages/status.vue');
+    const wrapper = await mountSuspended(StatusPage);
+    await flushPromises();
+
+    expect(wrapper.find('[data-testid="status-selectable-models"]').exists()).toBe(false);
+    expect(wrapper.find('[data-testid="stt-vocabulary-badge"]').exists()).toBe(false);
+  });
+
+  it('shows the STT vocabulary badge when vocabularyCount is positive', async () => {
+    mockApi.getProvidersStatus.mockResolvedValue(
+      buildProviders({
+        stt: {
+          provider: 'local',
+          enabled: true,
+          model: 'Xenova/whisper-base',
+          acceptsRawAudio: true,
+          vocabularyCount: 42,
+        },
+      }),
+    );
+
+    const { default: StatusPage } = await import('../../pages/status.vue');
+    const wrapper = await mountSuspended(StatusPage);
+    await flushPromises();
+
+    const badge = wrapper.find('[data-testid="stt-vocabulary-badge"]');
+    expect(badge.exists()).toBe(true);
+    expect(badge.text()).toContain('VOCABULARIO: 42');
+  });
+
+  it('renders HITL rules for MCP services in compact mono lines', async () => {
+    mockApi.getMcpServices.mockResolvedValue([
+      {
+        name: 'isopulse',
+        status: 'connected',
+        tools: ['kb_index'],
+        rules: {
+          allowTools: ['kb_index', 'kb_search'],
+          denyTools: ['kb_delete'],
+          autoApproveTools: ['kb_get_page'],
+        },
+      },
+    ]);
+
+    const { default: StatusPage } = await import('../../pages/status.vue');
+    const wrapper = await mountSuspended(StatusPage);
+    await flushPromises();
+
+    const service = wrapper.find('[data-testid="mcp-service-isopulse"]');
+    expect(service.exists()).toBe(true);
+    expect(service.find('[data-testid="mcp-rule-allow"]').text()).toContain('ALLOW');
+    expect(service.find('[data-testid="mcp-rule-allow"]').text()).toContain('kb_search');
+    expect(service.find('[data-testid="mcp-rule-deny"]').text()).toContain('DENY');
+    expect(service.find('[data-testid="mcp-rule-deny"]').text()).toContain('kb_delete');
+    expect(service.find('[data-testid="mcp-rule-auto"]').text()).toContain('AUTO');
+    expect(service.find('[data-testid="mcp-rule-auto"]').text()).toContain('kb_get_page');
+  });
+
+  it('loads and renders skills with command, description and tags', async () => {
+    mockApi.getSkills.mockResolvedValue({ skills: buildSkills(), count: 1 });
+
+    const { default: StatusPage } = await import('../../pages/status.vue');
+    const wrapper = await mountSuspended(StatusPage);
+    await flushPromises();
+
+    expect(mockApi.getSkills).toHaveBeenCalledTimes(1);
+    const section = wrapper.find('[data-testid="status-skills"]');
+    expect(section.exists()).toBe(true);
+    expect(section.text()).toContain('/deploy');
+    expect(section.text()).toContain('Despliegue');
+    expect(section.text()).toContain('Publica la aplicación en el servidor');
+    expect(section.text()).toContain('ops');
+    expect(section.text()).toContain('produccion');
+  });
+
+  it('shows a clean empty state when no skills are loaded', async () => {
+    const { default: StatusPage } = await import('../../pages/status.vue');
+    const wrapper = await mountSuspended(StatusPage);
+    await flushPromises();
+
+    expect(wrapper.find('[data-testid="skills-empty"]').text()).toBe(
+      'Sin skills cargadas en SKILLS_DIR.',
+    );
+  });
+
+  it('keeps the main status when skills loading fails', async () => {
+    mockApi.getSkills.mockRejectedValue(new Error('skills down'));
+
+    const { default: StatusPage } = await import('../../pages/status.vue');
+    const wrapper = await mountSuspended(StatusPage);
+    await flushPromises();
+
+    expect(wrapper.find('[data-testid="status-models"]').exists()).toBe(true);
+    expect(wrapper.find('[data-testid="skills-error"]').text()).toContain(
+      'No se pudieron cargar las skills',
+    );
+  });
+
+  it('reloads skills from the status section', async () => {
+    mockApi.reloadSkills.mockResolvedValue({ skills: buildSkills(), count: 1 });
+
+    const { default: StatusPage } = await import('../../pages/status.vue');
+    const wrapper = await mountSuspended(StatusPage);
+    await flushPromises();
+
+    await wrapper.find('[data-testid="reload-skills-button"]').trigger('click');
+    await flushPromises();
+
+    expect(mockApi.reloadSkills).toHaveBeenCalledTimes(1);
+    const section = wrapper.find('[data-testid="status-skills"]');
+    expect(section.text()).toContain('/deploy');
+    expect(section.text()).toContain('Despliegue');
+    expect(wrapper.find('[data-testid="reload-skills-error"]').exists()).toBe(false);
+  });
+
+  it('shows an inline error when reloading skills fails', async () => {
+    mockApi.getSkills.mockResolvedValue({ skills: buildSkills(), count: 1 });
+    mockApi.reloadSkills.mockRejectedValue(new Error('reload failed'));
+
+    const { default: StatusPage } = await import('../../pages/status.vue');
+    const wrapper = await mountSuspended(StatusPage);
+    await flushPromises();
+
+    await wrapper.find('[data-testid="reload-skills-button"]').trigger('click');
+    await flushPromises();
+
+    expect(mockApi.reloadSkills).toHaveBeenCalledTimes(1);
+    const error = wrapper.find('[data-testid="reload-skills-error"]');
+    expect(error.exists()).toBe(true);
+    expect(error.text()).toContain('No se pudieron recargar las skills');
+    expect(wrapper.find('[data-testid="status-skills"]').text()).toContain('/deploy');
   });
 });

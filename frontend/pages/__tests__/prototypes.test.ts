@@ -432,4 +432,61 @@ describe('prototypes page', () => {
 
     expect(wrapper.text()).toContain('No se pudo descargar el ZIP del prototipo');
   });
+
+  it('opens Inspect with a fresh token and the inspect flag, nulling opener', async () => {
+    const proto = buildPrototype();
+    mockApi.getPrototypes.mockResolvedValue([proto]);
+    const opened = { opener: window } as unknown as Window;
+    const openSpy = vi.spyOn(window, 'open').mockReturnValue(opened);
+
+    const { default: PrototypesPage } = await import('../../pages/prototypes.vue');
+    const wrapper = await mountSuspended(PrototypesPage);
+    await flushPromises();
+
+    await wrapper.find('[data-testid="open-inspect-button"]').trigger('click');
+    await flushPromises();
+
+    expect(mockApi.createPrototypePreviewToken).toHaveBeenCalledWith('demo');
+    expect(openSpy).toHaveBeenCalledWith(
+      'http://localhost:3002/p/demo/fresh-token/?inspect=1',
+      '_blank',
+    );
+    expect(opened.opener).toBeNull();
+    expect(wrapper.text()).not.toContain('Ventana bloqueada por el navegador');
+  });
+
+  it('shows the popup blocked notice when Inspect window.open returns null', async () => {
+    mockApi.getPrototypes.mockResolvedValue([buildPrototype()]);
+    vi.spyOn(window, 'open').mockReturnValue(null);
+
+    const { default: PrototypesPage } = await import('../../pages/prototypes.vue');
+    const wrapper = await mountSuspended(PrototypesPage);
+    await flushPromises();
+
+    await wrapper.find('[data-testid="open-inspect-button"]').trigger('click');
+    await flushPromises();
+
+    expect(wrapper.text()).toContain('Ventana bloqueada por el navegador');
+  });
+
+  it('links to the source chat session only when sessionId is present', async () => {
+    mockApi.getPrototypes.mockResolvedValue([
+      buildPrototype({ slug: 'con-sesion', sessionId: 'session-42' }),
+      buildPrototype({ slug: 'sin-sesion', sessionId: undefined }),
+    ]);
+
+    const { default: PrototypesPage } = await import('../../pages/prototypes.vue');
+    const wrapper = await mountSuspended(PrototypesPage);
+    await flushPromises();
+
+    const link = wrapper.find('[data-testid="prototype-session-link"]');
+    expect(link.exists()).toBe(true);
+    expect(link.attributes('href')).toBe('/chat/session-42');
+    expect(link.text()).toContain('Ver chat');
+
+    const withSession = wrapper.find('[data-testid="prototype-card-con-sesion"]');
+    expect(withSession.find('[data-testid="prototype-session-link"]').exists()).toBe(true);
+    const withoutSession = wrapper.find('[data-testid="prototype-card-sin-sesion"]');
+    expect(withoutSession.find('[data-testid="prototype-session-link"]').exists()).toBe(false);
+  });
 });
