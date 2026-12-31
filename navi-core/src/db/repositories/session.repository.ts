@@ -64,8 +64,8 @@ export class DrizzleSessionRepository implements SessionRepository {
   }
 
   async incrementTokens(id: string, inputTokens: number, outputTokens: number): Promise<void> {
-    const safeIn = Math.max(0, Math.floor(inputTokens));
-    const safeOut = Math.max(0, Math.floor(outputTokens));
+    const safeIn = Number.isFinite(inputTokens) ? Math.max(0, Math.floor(inputTokens)) : 0;
+    const safeOut = Number.isFinite(outputTokens) ? Math.max(0, Math.floor(outputTokens)) : 0;
     if (safeIn <= 0 && safeOut <= 0) {
       return;
     }

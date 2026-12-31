@@ -106,6 +106,21 @@ describe('DrizzleSessionRepository', () => {
     expect(updated!.totalOutputTokens).toBe(27);
   });
 
+  it('incrementTokens ignores NaN, infinities and negative values', async () => {
+    const created = await repo.create(buildSession());
+    await repo.incrementTokens(created.id, 10, 20);
+
+    await repo.incrementTokens(created.id, Number.NaN, Number.NaN);
+    await repo.incrementTokens(created.id, Number.POSITIVE_INFINITY, Number.POSITIVE_INFINITY);
+    await repo.incrementTokens(created.id, Number.NEGATIVE_INFINITY, Number.NEGATIVE_INFINITY);
+    await repo.incrementTokens(created.id, -7, -9);
+    await repo.incrementTokens(created.id, Number.NaN, 5);
+
+    const updated = await repo.getById(created.id);
+    expect(updated!.totalInputTokens).toBe(10);
+    expect(updated!.totalOutputTokens).toBe(25);
+  });
+
   it('incrementTokens does not change updatedAt', async () => {
     const created = await repo.create(buildSession());
     const originalUpdatedAt = created.updatedAt.getTime();

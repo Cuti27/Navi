@@ -69,6 +69,15 @@ describe('createProviderRoute', () => {
       },
       fallback: null,
       supportedProviders: ['openai', 'anthropic', 'opencode', 'google'],
+      selectableModels: [
+        {
+          id: 'openai:gpt-4o',
+          provider: 'openai',
+          model: 'gpt-4o',
+          label: 'gpt-4o (openai)',
+          role: 'assistant',
+        },
+      ],
     });
   });
 

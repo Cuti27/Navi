@@ -10,7 +10,21 @@ function createMockChatService(): ChatService {
     listPendingApprovals: vi.fn(),
     cancelSessionRun: vi.fn(),
     setSessionNotifyOnFinish: vi.fn(),
+    getQueuedMessages: vi.fn(),
+    enqueueMessage: vi.fn(),
+    redirectActiveRun: vi.fn(),
+    clearQueuedMessages: vi.fn(),
+    removeQueuedMessage: vi.fn(),
   } as unknown as ChatService;
+}
+
+function buildQueuedMessage(message = 'pendiente') {
+  return {
+    id: randomUUID(),
+    message,
+    attachmentIds: [] as string[],
+    enqueuedAt: new Date().toISOString(),
+  };
 }
 
 describe('createChatRoute', () => {
@@ -145,5 +159,144 @@ describe('createChatRoute', () => {
       body: JSON.stringify({}),
     });
     expect(res.status).toBe(400);
+  });
+
+  it('GET /chat/:sessionId/queue returns queued items and count', async () => {
+    const sessionId = randomUUID();
+    const item = buildQueuedMessage('primero');
+    vi.mocked(chatService.getQueuedMessages).mockReturnValue([item]);
+
+    const res = await app.request(`/chat/${sessionId}/queue`);
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ items: [item], count: 1 });
+    expect(chatService.getQueuedMessages).toHaveBeenCalledWith(sessionId);
+  });
+
+  it('POST /chat/:sessionId/queue enqueues a message and forwards attachments', async () => {
+    const sessionId = randomUUID();
+    const attachmentId = randomUUID();
+    const item = buildQueuedMessage('siguiente');
+    vi.mocked(chatService.enqueueMessage).mockResolvedValue({
+      status: 202,
+      item,
+      count: 2,
+    } as never);
+
+    const res = await app.request(`/chat/${sessionId}/queue`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ message: 'siguiente', attachmentIds: [attachmentId] }),
+    });
+    expect(res.status).toBe(202);
+    expect(await res.json()).toEqual({ item, count: 2 });
+    expect(chatService.enqueueMessage).toHaveBeenCalledWith(sessionId, 'siguiente', [attachmentId]);
+  });
+
+  it('POST /chat/:sessionId/queue returns 400 when message and attachments are empty', async () => {
+    const res = await app.request(`/chat/${randomUUID()}/queue`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ message: '   ' }),
+    });
+    expect(res.status).toBe(400);
+    expect(chatService.enqueueMessage).not.toHaveBeenCalled();
+  });
+
+  it('POST /chat/:sessionId/queue rejects more than five attachments', async () => {
+    const attachmentIds = Array.from({ length: 6 }, () => randomUUID());
+    const res = await app.request(`/chat/${randomUUID()}/queue`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ message: 'hola', attachmentIds }),
+    });
+    expect(res.status).toBe(400);
+  });
+
+  it.each([403, 404, 409, 429] as const)(
+    'POST /chat/:sessionId/queue maps service status %i',
+    async (status) => {
+      vi.mocked(chatService.enqueueMessage).mockResolvedValue({
+        status,
+        error: `error-${status}`,
+      } as never);
+      const res = await app.request(`/chat/${randomUUID()}/queue`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ message: 'hola' }),
+      });
+      expect(res.status).toBe(status);
+      expect(await res.json()).toEqual({ error: `error-${status}` });
+    },
+  );
+
+  it('POST /chat/:sessionId/redirect redirects the active run', async () => {
+    const sessionId = randomUUID();
+    const item = buildQueuedMessage('redirigir');
+    vi.mocked(chatService.redirectActiveRun).mockResolvedValue({ status: 202, item } as never);
+
+    const res = await app.request(`/chat/${sessionId}/redirect`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ message: 'redirigir' }),
+    });
+    expect(res.status).toBe(202);
+    expect(await res.json()).toEqual({ item });
+    expect(chatService.redirectActiveRun).toHaveBeenCalledWith(sessionId, 'redirigir', undefined);
+  });
+
+  it('POST /chat/:sessionId/redirect returns 400 with empty message and no attachments', async () => {
+    const res = await app.request(`/chat/${randomUUID()}/redirect`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({}),
+    });
+    expect(res.status).toBe(400);
+  });
+
+  it.each([400, 403, 404, 409] as const)(
+    'POST /chat/:sessionId/redirect maps service status %i',
+    async (status) => {
+      vi.mocked(chatService.redirectActiveRun).mockResolvedValue({
+        status,
+        error: `redirect-${status}`,
+      } as never);
+      const res = await app.request(`/chat/${randomUUID()}/redirect`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ message: 'redirigir' }),
+      });
+      expect(res.status).toBe(status);
+      expect(await res.json()).toEqual({ error: `redirect-${status}` });
+    },
+  );
+
+  it('DELETE /chat/:sessionId/queue clears the queue', async () => {
+    const sessionId = randomUUID();
+    vi.mocked(chatService.clearQueuedMessages).mockReturnValue(3);
+
+    const res = await app.request(`/chat/${sessionId}/queue`, { method: 'DELETE' });
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ cleared: 3 });
+    expect(chatService.clearQueuedMessages).toHaveBeenCalledWith(sessionId);
+  });
+
+  it('DELETE /chat/:sessionId/queue/:queueId removes an item or returns 404', async () => {
+    const sessionId = randomUUID();
+    const queueId = randomUUID();
+    vi.mocked(chatService.removeQueuedMessage).mockReturnValueOnce(true);
+
+    const removed = await app.request(`/chat/${sessionId}/queue/${queueId}`, {
+      method: 'DELETE',
+    });
+    expect(removed.status).toBe(200);
+    expect(await removed.json()).toEqual({ removed: true });
+    expect(chatService.removeQueuedMessage).toHaveBeenCalledWith(sessionId, queueId);
+
+    vi.mocked(chatService.removeQueuedMessage).mockReturnValueOnce(false);
+    const missing = await app.request(`/chat/${sessionId}/queue/${randomUUID()}`, {
+      method: 'DELETE',
+    });
+    expect(missing.status).toBe(404);
+    expect(await missing.json()).toEqual({ error: 'Queued message not found' });
   });
 });
