@@ -376,6 +376,24 @@ export interface SessionFileArtifact {
   url: string;
 }
 
+export interface PrototypeFileEntry {
+  path: string;
+  size: number;
+}
+
+export interface PrototypeFileContent {
+  slug: string;
+  path: string;
+  content: string;
+  size: number;
+  mediaType: string;
+}
+
+export interface EnsurePrototypeSessionResponse {
+  sessionId: string;
+  created: boolean;
+}
+
 export interface SessionPrototypeArtifact {
   slug: string;
   title: string;
@@ -387,6 +405,7 @@ export interface SessionPrototypeArtifact {
   previewExpiresAt: string;
   createdAt: string;
   updatedAt: string;
+  files?: PrototypeFileEntry[];
 }
 
 export interface SessionArtifactsResponse {
