@@ -50,29 +50,33 @@ describe('getStreamInactivityMs', () => {
     }
   });
 
-  it('returns 120000 by default when unset or blank', () => {
+  it('returns 0 when unset, blank or "0"', () => {
     delete process.env.STREAM_INACTIVITY_MS;
-    expect(getStreamInactivityMs()).toBe(120_000);
+    expect(getStreamInactivityMs()).toBe(0);
 
     process.env.STREAM_INACTIVITY_MS = '   ';
-    expect(getStreamInactivityMs()).toBe(120_000);
+    expect(getStreamInactivityMs()).toBe(0);
+
+    process.env.STREAM_INACTIVITY_MS = '0';
+    expect(getStreamInactivityMs()).toBe(0);
   });
 
   it('returns the configured value within the valid range', () => {
-    process.env.STREAM_INACTIVITY_MS = '10000';
-    expect(getStreamInactivityMs()).toBe(10_000);
-
-    process.env.STREAM_INACTIVITY_MS = '120000';
-    expect(getStreamInactivityMs()).toBe(120_000);
-
-    process.env.STREAM_INACTIVITY_MS = '600000';
-    expect(getStreamInactivityMs()).toBe(600_000);
+    for (const [value, expected] of [
+      ['10000', 10_000],
+      ['120000', 120_000],
+      ['600000', 600_000],
+      ['900000', 900_000],
+    ] as const) {
+      process.env.STREAM_INACTIVITY_MS = value;
+      expect(getStreamInactivityMs()).toBe(expected);
+    }
   });
 
-  it('falls back to 120000 for non-integer or out-of-range values', () => {
-    for (const value of ['9999', '600001', '0', '-1', '1.5', 'abc', 'Infinity']) {
+  it('falls back to 0 for non-integer or out-of-range values', () => {
+    for (const value of ['9999', '900001', '-1', '1.5', 'abc', 'Infinity']) {
       process.env.STREAM_INACTIVITY_MS = value;
-      expect(getStreamInactivityMs()).toBe(120_000);
+      expect(getStreamInactivityMs()).toBe(0);
     }
   });
 });

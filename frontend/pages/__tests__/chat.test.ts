@@ -425,6 +425,35 @@ describe('chat page', () => {
     expect(wrapper.find('[data-testid="token-pill"]').text()).toContain('200');
   });
 
+  it('renders the desktop Navi deck, Precision CAD labels and opens artifacts from the deck', async () => {
+    const wrapper = await mountChat();
+
+    expect(wrapper.text()).toContain('NAVI // SESSION');
+    expect(wrapper.text()).toContain('CHAT // CONVERSATION');
+
+    const deck = wrapper.find('[data-testid="chat-navi-deck"]');
+    expect(deck.exists()).toBe(true);
+    expect(deck.text()).toContain('Por defecto');
+    expect(deck.text()).toContain('0 tokens');
+
+    expect(deck.find('a[href="/"]').exists()).toBe(true);
+    expect(deck.find('a[href="/for-you"]').exists()).toBe(true);
+    expect(deck.find('a[href="/prototypes"]').exists()).toBe(true);
+    expect(deck.find('a[href="/schedules"]').exists()).toBe(true);
+    expect(deck.find('a[href="/status"]').exists()).toBe(true);
+
+    const artifactsButton = wrapper.find('[data-testid="desktop-artifacts-button"]');
+    expect(artifactsButton.exists()).toBe(true);
+    expect(wrapper.find('[data-testid="artifacts-drawer"]').exists()).toBe(false);
+
+    await artifactsButton.trigger('click');
+    await flushPromises();
+
+    expect(apiMocks.getSessionArtifacts).toHaveBeenCalledWith('session-1');
+    expect(wrapper.find('[data-testid="artifacts-drawer"]').exists()).toBe(true);
+    wrapper.unmount();
+  });
+
   it('opens the artifacts drawer and loads session artifacts', async () => {
     apiMocks.getSessionArtifacts.mockResolvedValue({
       sessionId: 'session-1',

@@ -98,6 +98,10 @@ const artifacts = ref<SessionArtifactsResponse | null>(null);
 
 const branchParentSessionId = computed(() => session.value?.branchParentSessionId ?? null);
 const selectedModelOverride = computed(() => session.value?.modelOverride ?? '');
+const agentWorking = computed(
+  () =>
+    agent.state === 'thinking' || agent.state === 'tool-calling' || agent.state === 'compacting',
+);
 const totalTokens = computed(() => {
   const usage = tokenUsage.value;
   if (usage) {
@@ -380,9 +384,77 @@ watch(isStreaming, (streaming, previous) => {
     <!-- Left: large Navi on desktop -->
     <div
       data-testid="chat-navi-column"
-      class="hidden md:flex md:w-1/2 md:max-w-[520px] md:flex-none md:h-full md:items-center md:justify-center md:bg-card/30 md:border-r md:border-border md:overflow-hidden"
+      class="hidden md:flex md:flex-col md:justify-between md:w-1/2 md:max-w-[520px] md:flex-none md:h-full md:items-center md:bg-card/30 md:border-r md:border-border md:overflow-hidden blueprint-grid"
     >
-      <NaviFaceV3 :state="agent.state" :with-background="false" :size="400" />
+      <div
+        class="w-full flex items-center justify-between px-6 py-4 border-b border-border/70 bg-card/50"
+      >
+        <span class="label-caps text-muted-foreground">NAVI // SESSION</span>
+        <span
+          class="label-caps inline-flex items-center gap-1.5 rounded-[4px] border border-border/70 bg-background/70 px-2 py-1 tabular-nums text-muted-foreground"
+        >
+          <span
+            v-if="agentWorking"
+            class="h-1.5 w-1.5 rounded-full bg-primary animate-pulse"
+            aria-hidden="true"
+          />
+          {{ agent.state }}
+        </span>
+      </div>
+      <NaviFaceV3 :state="agent.state" :with-background="false" :size="300" />
+      <div
+        data-testid="chat-navi-deck"
+        class="w-full flex flex-col gap-3 p-5 border-t border-border/70 bg-card/70"
+      >
+        <div class="flex min-w-0 items-center justify-between gap-2">
+          <span class="mono-ui min-w-0 truncate text-xs text-muted-foreground">
+            {{ selectedModelOverride || 'Por defecto' }}
+          </span>
+          <span class="mono-ui shrink-0 text-xs tabular-nums text-muted-foreground">
+            {{ totalTokens }} tokens
+          </span>
+        </div>
+        <div class="grid grid-cols-2 gap-2">
+          <NuxtLink
+            to="/"
+            class="inline-flex items-center justify-center gap-1.5 rounded-[4px] border border-border bg-background/90 px-2 py-2 text-xs font-medium text-foreground transition-colors duration-150 hover:bg-accent"
+          >
+            Inicio
+          </NuxtLink>
+          <button
+            type="button"
+            data-testid="desktop-artifacts-button"
+            class="inline-flex items-center justify-center gap-1.5 rounded-[4px] border border-border bg-background/90 px-2 py-2 text-xs font-medium text-foreground transition-colors duration-150 hover:bg-accent"
+            @click="openArtifacts"
+          >
+            Artifacts
+          </button>
+          <NuxtLink
+            to="/for-you"
+            class="inline-flex items-center justify-center gap-1.5 rounded-[4px] border border-border bg-background/90 px-2 py-2 text-xs font-medium text-foreground transition-colors duration-150 hover:bg-accent"
+          >
+            Para ti
+          </NuxtLink>
+          <NuxtLink
+            to="/prototypes"
+            class="inline-flex items-center justify-center gap-1.5 rounded-[4px] border border-border bg-background/90 px-2 py-2 text-xs font-medium text-foreground transition-colors duration-150 hover:bg-accent"
+          >
+            Prototipos
+          </NuxtLink>
+          <NuxtLink
+            to="/schedules"
+            class="inline-flex items-center justify-center gap-1.5 rounded-[4px] border border-border bg-background/90 px-2 py-2 text-xs font-medium text-foreground transition-colors duration-150 hover:bg-accent"
+          >
+            Programadas
+          </NuxtLink>
+          <NuxtLink
+            to="/status"
+            class="inline-flex items-center justify-center gap-1.5 rounded-[4px] border border-border bg-background/90 px-2 py-2 text-xs font-medium text-foreground transition-colors duration-150 hover:bg-accent"
+          >
+            Estado
+          </NuxtLink>
+        </div>
+      </div>
     </div>
 
     <!-- Right: chat -->
@@ -402,7 +474,10 @@ watch(isStreaming, (streaming, previous) => {
           >
             <ArrowLeft class="h-5 w-5" />
           </Button>
-          <h1 class="text-sm font-semibold truncate flex-1 min-w-0">{{ sessionTitle }}</h1>
+          <div class="flex min-w-0 flex-1 flex-col">
+            <span class="label-caps text-muted-foreground">CHAT // CONVERSATION</span>
+            <h1 class="truncate text-sm font-semibold">{{ sessionTitle }}</h1>
+          </div>
           <NuxtLink
             v-if="branchParentSessionId"
             :to="`/chat/${branchParentSessionId}`"
@@ -455,7 +530,7 @@ watch(isStreaming, (streaming, previous) => {
       </div>
 
       <!-- Messages -->
-      <div class="flex-1 min-h-0 min-w-0">
+      <div class="blueprint-grid flex-1 min-h-0 min-w-0">
         <MessageList
           :messages="messages"
           :is-streaming="isStreaming"

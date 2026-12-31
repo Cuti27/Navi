@@ -25,15 +25,16 @@ export function getMaxToolSteps(): number {
   return parsed;
 }
 
-const DEFAULT_STREAM_INACTIVITY_MS = 120_000;
+const DEFAULT_STREAM_INACTIVITY_MS = 0;
 const MIN_STREAM_INACTIVITY_MS = 10_000;
-const MAX_STREAM_INACTIVITY_MS = 600_000;
+const MAX_STREAM_INACTIVITY_MS = 900_000;
 
 export function getStreamInactivityMs(): number {
   const raw = process.env.STREAM_INACTIVITY_MS;
   if (raw === undefined || raw.trim() === '') return DEFAULT_STREAM_INACTIVITY_MS;
 
   const parsed = Number(raw);
+  if (parsed === 0) return 0;
   if (
     !Number.isInteger(parsed) ||
     parsed < MIN_STREAM_INACTIVITY_MS ||
