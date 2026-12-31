@@ -587,6 +587,46 @@ describe('createSessionRoute inbox metadata and model override', () => {
     }
   });
 
+  it('GET /sessions/events snapshot keeps open-question-only sessions idle', async () => {
+    const id = randomUUID();
+    vi.mocked(sessionRepo.list).mockResolvedValue([fakeSession(id)]);
+    vi.mocked(userQuestionRepo.listBySession).mockResolvedValue([
+      { id: 'q1', sessionId: id, status: 'open' } as never,
+    ]);
+    const approvalRepo: ApprovalRepository = {
+      create: vi.fn(),
+      getById: vi.fn(),
+      listPendingBySession: vi.fn().mockResolvedValue([]),
+      updateStatus: vi.fn(),
+    };
+    const runManager = new SessionRunManager();
+    const app = createSessionRoute(sessionRepo, messageRepo, {
+      runManager,
+      approvalRepository: approvalRepo,
+      userQuestionRepository: userQuestionRepo,
+    });
+
+    const res = await app.request('/sessions/events');
+    expect(res.status).toBe(200);
+    const reader = res.body!.getReader();
+    try {
+      const snapshot = await readUntil(reader, 'event: snapshot');
+      const data = JSON.parse(
+        snapshot.split('event: snapshot\ndata: ')[1]!.split('\n\n')[0]!,
+      ) as Array<Record<string, unknown>>;
+      expect(data).toContainEqual(
+        expect.objectContaining({
+          sessionId: id,
+          runState: 'idle',
+          pendingApprovalsCount: 0,
+          openQuestionsCount: 1,
+        }),
+      );
+    } finally {
+      await reader.cancel();
+    }
+  });
+
   it('PATCH /sessions/:id accepts a valid modelOverride', async () => {
     const id = randomUUID();
     const modelRouter = {

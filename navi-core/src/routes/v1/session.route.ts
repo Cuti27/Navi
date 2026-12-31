@@ -204,7 +204,11 @@ export function createSessionRoute(
             const pendingApprovalsCount = await pendingCountFor(session.id);
             const openQuestionsCount = await openQuestionsCountFor(session.id);
             if (activeRun || pendingApprovalsCount > 0 || openQuestionsCount > 0) {
-              const runState: SessionRunState = activeRun ? activeRun.state : 'awaiting-approval';
+              const runState: SessionRunState = activeRun
+                ? activeRun.state
+                : pendingApprovalsCount > 0
+                  ? 'awaiting-approval'
+                  : 'idle';
               items.push({
                 sessionId: session.id,
                 runState,
