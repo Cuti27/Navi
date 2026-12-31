@@ -372,6 +372,14 @@ describe('createSseResponse — orden de persistencia antes de event: done', () 
       title: 'Race test',
       contextSummary: null,
       lastCompactedMessageId: null,
+      modelOverride: null,
+      totalInputTokens: 0,
+      totalOutputTokens: 0,
+      lastReadAt: null,
+      lastAssistantMessageAt: null,
+      compactionCheckpoint: null,
+      branchParentSessionId: null,
+      branchedFromMessageId: null,
       createdAt: new Date(),
       updatedAt: new Date(),
     };
@@ -381,6 +389,8 @@ describe('createSseResponse — orden de persistencia antes de event: done', () 
       getById: vi.fn().mockResolvedValue(session),
       list: vi.fn(),
       update: vi.fn(),
+      incrementTokens: vi.fn(),
+      markRead: vi.fn(),
       delete: vi.fn(),
     };
 
@@ -507,6 +517,14 @@ describe('createSseResponse — orden de persistencia antes de event: done', () 
       title: 'Failure test',
       contextSummary: null,
       lastCompactedMessageId: null,
+      modelOverride: null,
+      totalInputTokens: 0,
+      totalOutputTokens: 0,
+      lastReadAt: null,
+      lastAssistantMessageAt: null,
+      compactionCheckpoint: null,
+      branchParentSessionId: null,
+      branchedFromMessageId: null,
       createdAt: new Date(),
       updatedAt: new Date(),
     };
@@ -516,6 +534,8 @@ describe('createSseResponse — orden de persistencia antes de event: done', () 
       getById: vi.fn().mockResolvedValue(session),
       list: vi.fn(),
       update: vi.fn(),
+      incrementTokens: vi.fn(),
+      markRead: vi.fn(),
       delete: vi.fn(),
     };
 

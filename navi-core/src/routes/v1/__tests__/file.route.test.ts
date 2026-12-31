@@ -206,6 +206,8 @@ describe('createFileRoute', () => {
       getById: vi.fn(),
       list: vi.fn(),
       update: vi.fn(),
+      incrementTokens: vi.fn(),
+      markRead: vi.fn(),
       delete: vi.fn(),
     } as unknown as SessionRepository;
     vi.mocked(sessionRepo.getById).mockResolvedValue(undefined);
@@ -223,6 +225,14 @@ describe('createFileRoute', () => {
       title: 'Test',
       contextSummary: null,
       lastCompactedMessageId: null,
+      modelOverride: null,
+      totalInputTokens: 0,
+      totalOutputTokens: 0,
+      lastReadAt: null,
+      lastAssistantMessageAt: null,
+      compactionCheckpoint: null,
+      branchParentSessionId: null,
+      branchedFromMessageId: null,
       createdAt: new Date(),
       updatedAt: new Date(),
     });
