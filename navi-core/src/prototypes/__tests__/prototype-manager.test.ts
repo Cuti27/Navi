@@ -416,4 +416,61 @@ describe('PrototypeManager', () => {
     expect(parsed.sessionId).toBeUndefined();
     expect((await manager.get('empty-session')).sessionId).toBeUndefined();
   });
+
+  it('setSessionId persists and updates the canonical session while preserving auth', async () => {
+    await manager.create({ slug: 'canonical-app', title: 'Canonical' });
+    await manager.setPin('canonical-app', '2468');
+
+    const updated = await manager.setSessionId('canonical-app', '  session-999  ');
+    expect(updated.sessionId).toBe('session-999');
+
+    const metaPath = path.join(manager.protosDir, 'canonical-app', '.prototype.json');
+    const raw = JSON.parse(readFileSync(metaPath, 'utf8')) as {
+      sessionId?: string;
+      auth?: { mode?: string };
+      updatedAt?: string;
+    };
+    expect(raw.sessionId).toBe('session-999');
+    expect(raw.auth?.mode).toBe('pin');
+    expect(raw.updatedAt).toBe(updated.updatedAt);
+    expect(await manager.verifyPin('canonical-app', '2468')).toBe(true);
+
+    const second = await manager.setSessionId('canonical-app', 'session-1000');
+    expect(second.sessionId).toBe('session-1000');
+    expect((await manager.get('canonical-app')).sessionId).toBe('session-1000');
+
+    await expectPrototypeError(manager.setSessionId('canonical-app', '   '), 'invalid_input', 400);
+    await expectPrototypeError(manager.setSessionId('missing-slug', 'session-1'), 'not_found', 404);
+  });
+
+  it('listFilesWithSizes returns sizes with entryFile first and rest alphabetically', async () => {
+    await manager.create({
+      slug: 'sizes-app',
+      title: 'Sizes',
+      entryFile: 'home.html',
+    });
+    await manager.writeFiles('sizes-app', [
+      { path: 'styles.css', content: 'body{}' },
+      { path: 'home.html', content: '<h1>Hello</h1>' },
+      { path: 'assets/app.js', content: 'console.log(1)' },
+    ]);
+    const prototypeDir = path.join(manager.protosDir, 'sizes-app');
+    mkdirSync(path.join(prototypeDir, '.git'), { recursive: true });
+    writeFileSync(path.join(prototypeDir, '.git', 'config'), 'gitdir', 'utf8');
+    const outsideDir = mkdtempSync(path.join(tmpdir(), 'navi-sizes-outside-'));
+    try {
+      writeFileSync(path.join(outsideDir, 'secret.txt'), 'TOP SECRET', 'utf8');
+      symlinkSync(path.join(outsideDir, 'secret.txt'), path.join(prototypeDir, 'leak.txt'));
+
+      const files = await manager.listFilesWithSizes('sizes-app');
+      expect(files).toEqual([
+        { path: 'home.html', size: Buffer.byteLength('<h1>Hello</h1>', 'utf8') },
+        { path: 'assets/app.js', size: Buffer.byteLength('console.log(1)', 'utf8') },
+        { path: 'styles.css', size: Buffer.byteLength('body{}', 'utf8') },
+      ]);
+    } finally {
+      rmSync(outsideDir, { recursive: true, force: true });
+    }
+    await expectPrototypeError(manager.listFilesWithSizes('missing-slug'), 'not_found', 404);
+  });
 });

@@ -282,23 +282,26 @@ app.route(
     },
     listSessionPrototypes: async (sessionId) => {
       const prototypes = await prototypeManager.list();
-      return prototypes
-        .filter((prototype) => prototype.sessionId === sessionId)
-        .map((prototype) => {
-          const link = previewTokenService.createPreviewLink(prototype.slug);
-          return {
-            slug: prototype.slug,
-            title: prototype.title,
-            description: prototype.description,
-            entryFile: prototype.entryFile,
-            fileCount: prototype.fileCount,
-            protected: prototype.protected,
-            previewUrl: link.previewUrl,
-            previewExpiresAt: link.expiresAt,
-            createdAt: prototype.createdAt,
-            updatedAt: prototype.updatedAt,
-          };
-        });
+      return Promise.all(
+        prototypes
+          .filter((prototype) => prototype.sessionId === sessionId)
+          .map(async (prototype) => {
+            const link = previewTokenService.createPreviewLink(prototype.slug);
+            return {
+              slug: prototype.slug,
+              title: prototype.title,
+              description: prototype.description,
+              entryFile: prototype.entryFile,
+              fileCount: prototype.fileCount,
+              protected: prototype.protected,
+              previewUrl: link.previewUrl,
+              previewExpiresAt: link.expiresAt,
+              createdAt: prototype.createdAt,
+              updatedAt: prototype.updatedAt,
+              files: await prototypeManager.listFilesWithSizes(prototype.slug),
+            };
+          }),
+      );
     },
     getSttStatus: () => sttStatus,
     getNtfyStatus: () => ntfyService.getStatus(),
