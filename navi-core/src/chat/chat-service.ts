@@ -1226,13 +1226,41 @@ export class ChatService {
     const systemParts = [systemPromptBuilder?.build(), context.system].filter(Boolean);
     const system = systemParts.join('\n\n');
 
+    // The manager replays the initial "Pensando..." status to every new
+    // subscriber, so seed the dedupe key with it to avoid a duplicate frame.
+    const streamState: StreamState = {
+      hadError: false,
+      emittedThinking: false,
+      lastStatus: JSON.stringify({ phase: 'thinking', message: 'Pensando...' }),
+    };
+    const emitStatus = (status: { phase: string; message: string; toolName?: string }) => {
+      const payload = status.toolName
+        ? { phase: status.phase, message: status.message, toolName: status.toolName }
+        : { phase: status.phase, message: status.message };
+      const key = JSON.stringify(payload);
+      if (streamState.lastStatus === key) return;
+      streamState.lastStatus = key;
+      this.runManager.emitFrame(sessionId, 'status', payload);
+    };
+
+    // Dedicated AbortController for this streamText call so an inactivity
+    // timeout can cancel the SDK stream without cancelling the whole run.
+    const streamAbortController = new AbortController();
+    const runSignal = run.abortController.signal;
+    const onRunAbort = () => streamAbortController.abort(runSignal.reason);
+    if (runSignal.aborted) {
+      streamAbortController.abort(runSignal.reason);
+    } else {
+      runSignal.addEventListener('abort', onRunAbort, { once: true });
+    }
+
     const result = streamText({
       model: provider.getModel(modelId),
       headers: provider.getConversationHeaders?.(sessionId),
       system,
       messages: context.messages,
       tools,
-      abortSignal: run.abortController.signal,
+      abortSignal: streamAbortController.signal,
       stopWhen: isStepCount(getMaxToolSteps()),
       toolApproval: ({ toolCall }) => {
         if (toolExecutor?.isToolCallDenied?.(toolCall.toolName, toolCall.input)) {
@@ -1254,6 +1282,9 @@ export class ChatService {
       },
       onStepStart: ({ stepNumber }) => {
         log.debug({ stepNumber }, 'step started');
+        if (stepNumber > 0) {
+          emitStatus({ phase: 'thinking', message: 'Pensando...' });
+        }
       },
       onStepEnd: ({ stepNumber, finishReason, text, toolCalls, toolResults }) => {
         const textLength = text.length;
@@ -1282,7 +1313,8 @@ export class ChatService {
         }
       },
       onToolExecutionStart: ({ toolCall }) => {
-        log.info({ tool: toolCall.toolName, input: toolCall.input }, 'executing tool');
+        log.info({ tool: toolCall.toolName }, 'executing tool');
+        log.debug({ tool: toolCall.toolName, input: toolCall.input }, 'tool input');
       },
       onToolExecutionEnd: ({ toolCall, toolExecutionMs, toolOutput }) => {
         log.info(
@@ -1318,13 +1350,6 @@ export class ChatService {
         clearInterval(keepaliveTimer);
       }
     }, this.options.keepaliveIntervalMs ?? 10_000);
-    // The manager replays the initial "Pensando..." status to every new
-    // subscriber, so seed the dedupe key with it to avoid a duplicate frame.
-    const streamState: StreamState = {
-      hadError: false,
-      emittedThinking: false,
-      lastStatus: JSON.stringify({ phase: 'thinking', message: 'Pensando...' }),
-    };
     let chunkCount = 0;
     const signal = run.abortController.signal;
     let abortListener: (() => void) | undefined;
@@ -1344,22 +1369,31 @@ export class ChatService {
           break;
         }
         let inactivityTimer: ReturnType<typeof setTimeout> | undefined;
-        const timeoutPromise = new Promise<never>((_, reject) => {
-          inactivityTimer = setTimeout(
-            () => reject(new Error(`fullStream inactive for ${inactivityMs}ms`)),
-            inactivityMs,
-          );
-        });
+        let timeoutPromise: Promise<never> | undefined;
+        if (inactivityMs > 0) {
+          timeoutPromise = new Promise<never>((_, reject) => {
+            inactivityTimer = setTimeout(() => {
+              // Abort the dedicated streamText signal first so the SDK does
+              // not keep running in the background after we give up.
+              streamAbortController.abort('inactivity_timeout');
+              reject(new Error(`fullStream inactive for ${inactivityMs}ms`));
+            }, inactivityMs);
+          });
+        }
         let next: IteratorResult<TextStreamPart<Record<string, Tool>>, unknown>;
         try {
-          const outcome = await Promise.race<
-            | { kind: 'next'; value: IteratorResult<TextStreamPart<Record<string, Tool>>, unknown> }
-            | { kind: 'abort' }
-          >([
-            iterator.next().then((value) => ({ kind: 'next' as const, value })),
-            abortPromise.then(() => ({ kind: 'abort' as const })),
-            timeoutPromise,
-          ]);
+          type StreamRaceOutcome =
+            | {
+                kind: 'next';
+                value: IteratorResult<TextStreamPart<Record<string, Tool>>, unknown>;
+              }
+            | { kind: 'abort' };
+          const racers: Array<Promise<StreamRaceOutcome>> = [
+            iterator.next().then((value): StreamRaceOutcome => ({ kind: 'next', value })),
+            abortPromise.then((): StreamRaceOutcome => ({ kind: 'abort' })),
+          ];
+          if (timeoutPromise) racers.push(timeoutPromise);
+          const outcome = await Promise.race(racers);
           if (outcome.kind === 'abort') {
             await iterator.return?.().catch(() => {});
             break;
@@ -1391,10 +1425,12 @@ export class ChatService {
           pendingApprovals,
           emittedFiles,
           streamState,
+          emitStatus,
         );
       }
     } finally {
       if (abortListener) signal.removeEventListener('abort', abortListener);
+      runSignal.removeEventListener('abort', onRunAbort);
       clearInterval(keepaliveTimer);
     }
 
@@ -1448,17 +1484,8 @@ export class ChatService {
     }>,
     emittedFiles: Array<{ id: string; mediaType: string }>,
     streamState: StreamState,
+    emitStatus: (status: { phase: string; message: string; toolName?: string }) => void,
   ): Promise<void> {
-    const emitStatus = (status: { phase: string; message: string; toolName?: string }) => {
-      const payload = status.toolName
-        ? { phase: status.phase, message: status.message, toolName: status.toolName }
-        : { phase: status.phase, message: status.message };
-      const key = JSON.stringify(payload);
-      if (streamState.lastStatus === key) return;
-      streamState.lastStatus = key;
-      this.runManager.emitFrame(sessionId, 'status', payload);
-    };
-
     if (part.type === 'text-delta') {
       streamState.lastStatus = undefined;
       streamState.emittedThinking = false;

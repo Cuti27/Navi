@@ -235,20 +235,27 @@ describe('chat stream status and error handling', () => {
     expect(output).toContain('"reason":"error"');
   });
 
-  it('handles inactivity timeout: clears timer, closes iterator and emits error + done(error)', async () => {
+  it('handles inactivity timeout: aborts stream signal, clears timer, closes iterator and emits error + done(error)', async () => {
     mockLimits.inactivityMs = 15;
     const returnSpy = vi.fn(async () => ({ done: true, value: undefined }));
     const clearTimeoutSpy = vi.spyOn(globalThis, 'clearTimeout');
+    let capturedAbortSignal: AbortSignal | undefined;
 
-    mockStreamText.mockReturnValueOnce({
-      fullStream: neverIterable<unknown>(returnSpy),
-      responseMessages: Promise.resolve([]),
+    mockStreamText.mockImplementationOnce((options: { abortSignal?: AbortSignal }) => {
+      capturedAbortSignal = options.abortSignal;
+      return {
+        fullStream: neverIterable<unknown>(returnSpy),
+        responseMessages: Promise.resolve([]),
+      };
     });
 
     const chatService = createChatService();
     const res = await chatService.streamResponse(sessionId, 'Hola');
     const output = await readSseBody(res);
 
+    expect(capturedAbortSignal).toBeInstanceOf(AbortSignal);
+    expect(capturedAbortSignal?.aborted).toBe(true);
+    expect(capturedAbortSignal?.reason).toBe('inactivity_timeout');
     expect(clearTimeoutSpy).toHaveBeenCalled();
     expect(returnSpy).toHaveBeenCalledTimes(1);
     const errors = eventPayloads(output, 'error');
@@ -257,6 +264,99 @@ describe('chat stream status and error handling', () => {
     const done = eventPayloads(output, 'done');
     expect(done).toHaveLength(1);
     expect(done[0]).toEqual({ reason: 'error', pendingCount: 0 });
+  });
+
+  it('does not arm an inactivity timer when STREAM_INACTIVITY_MS is 0', async () => {
+    mockLimits.inactivityMs = 0;
+    const setTimeoutSpy = vi.spyOn(globalThis, 'setTimeout');
+    const delayedIterable = {
+      [Symbol.asyncIterator]() {
+        let i = 0;
+        return {
+          next: async () => {
+            if (i === 0) {
+              i++;
+              await new Promise((resolve) => setTimeout(resolve, 60));
+              return { done: false, value: { type: 'text-delta', text: 'Hola' } };
+            }
+            return { done: true, value: undefined };
+          },
+          return: async () => ({ done: true, value: undefined }),
+        };
+      },
+    };
+
+    mockStreamText.mockReturnValueOnce({
+      fullStream: delayedIterable,
+      responseMessages: Promise.resolve([]),
+    });
+
+    const chatService = createChatService();
+    const res = await chatService.streamResponse(sessionId, 'Hola');
+    const output = await readSseBody(res);
+
+    const zeroDelayTimers = setTimeoutSpy.mock.calls.filter(([, delay]) => delay === 0);
+    expect(zeroDelayTimers).toHaveLength(0);
+    expect(eventPayloads(output, 'error')).toHaveLength(0);
+    const done = eventPayloads(output, 'done');
+    expect(done).toHaveLength(1);
+    expect(done[0]).toEqual({ reason: 'complete', pendingCount: 0 });
+  });
+
+  it('emits deduplicated thinking status for later steps and re-emits it after text-delta', async () => {
+    let onStepStart: ((event: { stepNumber: number }) => void) | undefined;
+    mockStreamText.mockImplementationOnce(
+      (options: { onStepStart?: (event: { stepNumber: number }) => void }) => {
+        onStepStart = options.onStepStart;
+        return {
+          fullStream: {
+            [Symbol.asyncIterator]() {
+              let i = 0;
+              return {
+                next: async () => {
+                  switch (i++) {
+                    case 0:
+                      onStepStart?.({ stepNumber: 1 });
+                      return { done: false, value: { type: 'step-start' } };
+                    case 1:
+                      onStepStart?.({ stepNumber: 2 });
+                      return { done: false, value: { type: 'step-start' } };
+                    case 2:
+                      return { done: false, value: { type: 'text-delta', text: 'Hola' } };
+                    case 3:
+                      onStepStart?.({ stepNumber: 3 });
+                      return { done: false, value: { type: 'step-start' } };
+                    case 4:
+                      onStepStart?.({ stepNumber: 4 });
+                      return { done: false, value: { type: 'step-start' } };
+                    case 5:
+                      return { done: false, value: { type: 'text-delta', text: ' mundo' } };
+                    case 6:
+                      onStepStart?.({ stepNumber: 5 });
+                      return { done: false, value: { type: 'step-start' } };
+                    default:
+                      return { done: true, value: undefined };
+                  }
+                },
+                return: async () => ({ done: true, value: undefined }),
+              };
+            },
+          },
+          responseMessages: Promise.resolve([]),
+        };
+      },
+    );
+
+    const chatService = createChatService();
+    const res = await chatService.streamResponse(sessionId, 'Hola');
+    const output = await readSseBody(res);
+
+    const statuses = eventPayloads(output, 'status');
+    expect(statuses).toEqual([
+      { phase: 'thinking', message: 'Pensando...' },
+      { phase: 'thinking', message: 'Pensando...' },
+      { phase: 'thinking', message: 'Pensando...' },
+    ]);
   });
 
   it('emits periodic keepalives and stops the interval when the stream ends', async () => {
