@@ -22,6 +22,7 @@ function clearProviderEnv() {
     'FALLBACK_AI_MODEL',
     'FALLBACK_AI_PROVIDER_API_URL',
     'FALLBACK_AI_PROVIDER_API_KEY',
+    'SELECTABLE_MODELS',
   ];
   for (const name of vars) {
     vi.stubEnv(name, '');
@@ -222,6 +223,92 @@ describe('createModelRouterFromEnv', () => {
     const router = createModelRouterFromEnv();
     expect(router.getStatus().supportedProviders).toEqual([...SUPPORTED_PROVIDERS]);
   });
+
+  it('parses SELECTABLE_MODELS with and without provider prefix and ignores invalid entries', () => {
+    vi.stubEnv(
+      'SELECTABLE_MODELS',
+      'gpt-4o-mini, openai:gpt-4.1, anthropic:claude-3-5-sonnet, :broken, openai:, unknown:model',
+    );
+
+    const router = createModelRouterFromEnv();
+    const models = router.listSelectableModels();
+    expect(models.map((model) => model.id)).toEqual([
+      'openai:gpt-4o',
+      'openai:gpt-4o-mini',
+      'openai:gpt-4.1',
+    ]);
+    expect(models.find((model) => model.id === 'openai:gpt-4o-mini')).toEqual({
+      id: 'openai:gpt-4o-mini',
+      provider: 'openai',
+      model: 'gpt-4o-mini',
+      label: 'gpt-4o-mini (openai)',
+    });
+    expect(router.getStatus().selectableModels).toEqual(models);
+  });
+
+  it('accepts SELECTABLE_MODELS for configured coder providers', () => {
+    vi.stubEnv('CODER_AI_PROVIDER', 'anthropic');
+    vi.stubEnv('CODER_AI_MODEL', 'claude-sonnet-4');
+    vi.stubEnv('CODER_AI_PROVIDER_API_KEY', 'sk-coder-secret');
+    vi.stubEnv('SELECTABLE_MODELS', 'anthropic:claude-3-5-sonnet');
+
+    const router = createModelRouterFromEnv();
+    const models = router.listSelectableModels();
+    expect(models.map((model) => model.id)).toEqual([
+      'openai:gpt-4o',
+      'anthropic:claude-sonnet-4',
+      'anthropic:claude-3-5-sonnet',
+    ]);
+    expect(models.at(-1)?.provider).toBe('anthropic');
+  });
+
+  it('validates overrides and resolves session models with images and fallbacks', () => {
+    vi.stubEnv('VISION_AI_PROVIDER', 'google');
+    vi.stubEnv('VISION_AI_MODEL', 'gemini-2.5-pro');
+    vi.stubEnv('VISION_AI_PROVIDER_API_KEY', 'google-secret');
+    vi.stubEnv('SELECTABLE_MODELS', 'gpt-4o-mini');
+
+    const router = createModelRouterFromEnv();
+    expect(router.isValidModelOverride('openai:gpt-4o-mini')).toBe(true);
+    expect(router.isValidModelOverride('openai:unknown')).toBe(false);
+
+    const override = router.resolveForSession({ modelOverride: 'openai:gpt-4o-mini' });
+    expect(override.provider.name).toBe('openai');
+    expect(override.modelId).toBe('gpt-4o-mini');
+    expect(override.resolvedId).toBe('openai:gpt-4o-mini');
+
+    const invalid = router.resolveForSession({ modelOverride: 'openai:unknown' });
+    expect(invalid.provider.name).toBe('openai');
+    expect(invalid.modelId).toBe('gpt-4o');
+    expect(invalid.resolvedId).toBe('openai:gpt-4o');
+
+    const vision = router.resolveForSession({ hasImages: true });
+    expect(vision.provider.name).toBe('google');
+    expect(vision.modelId).toBe('gemini-2.5-pro');
+    expect(vision.resolvedId).toBe('google:gemini-2.5-pro');
+
+    const overrideWithImages = router.resolveForSession({
+      modelOverride: 'openai:gpt-4o-mini',
+      hasImages: true,
+    });
+    expect(overrideWithImages.modelId).toBe('gpt-4o-mini');
+    expect(overrideWithImages.provider.name).toBe('openai');
+  });
+
+  it('never exposes secrets in selectableModels', () => {
+    vi.stubEnv('AI_PROVIDER_API_KEY', 'sk-assistant-secret');
+    vi.stubEnv('SELECTABLE_MODELS', 'gpt-4o-mini,openai:gpt-4.1');
+    const router = createModelRouterFromEnv();
+    const serialized = JSON.stringify(router.getStatus());
+    expect(serialized).not.toContain('sk-assistant-secret');
+    for (const model of router.listSelectableModels()) {
+      const keys = Object.keys(model).sort();
+      expect(keys.every((key) => ['id', 'label', 'model', 'provider', 'role'].includes(key))).toBe(
+        true,
+      );
+      expect(keys).toEqual(expect.arrayContaining(['id', 'label', 'model', 'provider']));
+    }
+  });
 });
 
 describe('ModelRouter constructor', () => {
@@ -254,5 +341,51 @@ describe('ModelRouter constructor', () => {
     expect(status.assistant.baseUrl).toBe('https://api.example.com/v1');
     expect(status.coder.baseUrl).toBe('https://api.example.com/v1');
     expect(status.coder.inherited).toBe(true);
+  });
+
+  it('builds a deduplicated selectable catalog from roles and extra models', () => {
+    const openai = createProviderFactory('openai', 'sk-openai');
+    const google = createProviderFactory('google', 'sk-google');
+    const anthropic = createProviderFactory('anthropic', 'sk-anthropic');
+    const router = new ModelRouter({
+      assistant: { provider: openai, modelId: 'gpt-4o', baseUrl: null },
+      coder: { provider: openai, modelId: 'gpt-4o', baseUrl: null },
+      vision: { provider: google, modelId: 'gemini-2.5-pro', baseUrl: null },
+      fallback: { provider: anthropic, modelId: 'claude-sonnet-4', baseUrl: null },
+      extraModels: [
+        {
+          id: 'openai:gpt-4o',
+          provider: 'openai',
+          model: 'gpt-4o',
+          label: 'duplicado',
+        },
+        {
+          id: 'openai:gpt-4o-mini',
+          provider: 'openai',
+          model: 'gpt-4o-mini',
+          label: 'gpt-4o-mini (openai)',
+        },
+      ],
+    });
+
+    const models = router.listSelectableModels();
+    expect(models.map((model) => model.id)).toEqual([
+      'openai:gpt-4o',
+      'google:gemini-2.5-pro',
+      'anthropic:claude-sonnet-4',
+      'openai:gpt-4o-mini',
+    ]);
+    expect(models[0]?.role).toBe('assistant');
+    expect(models[1]?.role).toBe('vision');
+    expect(models[2]?.role).toBeUndefined();
+    expect(models[3]?.role).toBeUndefined();
+
+    models.push({ id: 'x', provider: 'openai', model: 'x', label: 'x' });
+    expect(router.listSelectableModels()).toHaveLength(4);
+
+    const resolved = router.resolveForSession({ modelOverride: 'openai:gpt-4o-mini' });
+    expect(resolved.provider).toBe(openai);
+    expect(resolved.modelId).toBe('gpt-4o-mini');
+    expect(resolved.resolvedId).toBe('openai:gpt-4o-mini');
   });
 });
