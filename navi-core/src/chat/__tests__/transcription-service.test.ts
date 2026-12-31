@@ -6,6 +6,7 @@ import {
   TranscriptionDisabledError,
   createTranscriptionServiceFromEnv,
   decodeWavToFloat32,
+  parseSttVocabulary,
   wavDurationSeconds,
 } from '../transcription-service.js';
 
@@ -277,6 +278,67 @@ describe('OpenAICompatibleTranscriptionService', () => {
       'La transcripción no produjo texto',
     );
   });
+
+  it('sends the vocabulary as the prompt field when provided', async () => {
+    fetchMock.mockResolvedValue(new Response(JSON.stringify({ text: 'hola' }), { status: 200 }));
+
+    const service = new OpenAICompatibleTranscriptionService({
+      apiUrl: 'https://api.example.com/v1/audio/transcriptions',
+      apiKey,
+      model: 'whisper-1',
+      vocabulary: ['Proxmox', 'Navi', 'isoPulse'],
+    });
+
+    await service.transcribe(Buffer.from([1]), 'audio/webm');
+
+    const [, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+    const formData = init.body as FormData;
+    expect(formData.get('prompt')).toBe('Proxmox, Navi, isoPulse');
+  });
+
+  it('omits the prompt field when vocabulary is empty', async () => {
+    fetchMock.mockResolvedValue(new Response(JSON.stringify({ text: 'hola' }), { status: 200 }));
+
+    const service = new OpenAICompatibleTranscriptionService({
+      apiUrl: 'https://api.example.com/v1/audio/transcriptions',
+      apiKey,
+      model: 'whisper-1',
+      vocabulary: [],
+    });
+
+    await service.transcribe(Buffer.from([1]), 'audio/webm');
+
+    const [, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+    const formData = init.body as FormData;
+    expect(formData.get('prompt')).toBeNull();
+  });
+});
+
+describe('parseSttVocabulary', () => {
+  it('returns an empty list for undefined or blank input', () => {
+    expect(parseSttVocabulary()).toEqual([]);
+    expect(parseSttVocabulary('  , ; \n ')).toEqual([]);
+  });
+
+  it('splits by comma, semicolon and newline, trimming and deduplicating', () => {
+    expect(parseSttVocabulary(' Proxmox, Navi; proxmox\nisoPulse , , NAVI ')).toEqual([
+      'Proxmox',
+      'Navi',
+      'isoPulse',
+    ]);
+  });
+
+  it('caps terms at 100 and the joined prompt at 800 characters', () => {
+    const many = Array.from({ length: 150 }, (_, i) => `term${i}`).join(',');
+    const terms = parseSttVocabulary(many);
+    expect(terms).toHaveLength(100);
+
+    const longTerms = Array.from({ length: 90 }, (_, i) => `${i}_${'x'.repeat(20)}`).join('\n');
+    const bounded = parseSttVocabulary(longTerms);
+    expect(bounded.join(', ').length).toBeLessThanOrEqual(800);
+    expect(bounded.length).toBeGreaterThan(0);
+    expect(bounded.length).toBeLessThan(90);
+  });
 });
 
 describe('createTranscriptionServiceFromEnv', () => {
@@ -287,6 +349,7 @@ describe('createTranscriptionServiceFromEnv', () => {
       'STT_API_KEY',
       'STT_MODEL',
       'STT_LANGUAGE',
+      'STT_VOCABULARY',
       'GROQ_API_KEY',
     ]) {
       vi.stubEnv(name, '');
@@ -306,7 +369,16 @@ describe('createTranscriptionServiceFromEnv', () => {
       enabled: true,
       model: 'whisper-large-v3-turbo',
       acceptsRawAudio: true,
+      vocabularyCount: 0,
     });
+  });
+
+  it('passes STT_VOCABULARY to remote providers and exposes vocabularyCount', () => {
+    vi.stubEnv('GROQ_API_KEY', 'gsk-test');
+    vi.stubEnv('STT_VOCABULARY', 'Proxmox, Navi; proxmox');
+    const { status } = createTranscriptionServiceFromEnv();
+    expect(status.provider).toBe('groq');
+    expect(status.vocabularyCount).toBe(2);
   });
 
   it('throws when STT_PROVIDER=groq without a key', () => {
@@ -327,6 +399,7 @@ describe('createTranscriptionServiceFromEnv', () => {
       enabled: true,
       model: 'whisper-1',
       acceptsRawAudio: true,
+      vocabularyCount: 0,
     });
   });
 
@@ -346,6 +419,7 @@ describe('createTranscriptionServiceFromEnv', () => {
       enabled: false,
       model: null,
       acceptsRawAudio: false,
+      vocabularyCount: 0,
     });
     await expect(service.transcribe(Buffer.from([1]), 'audio/webm')).rejects.toBeInstanceOf(
       TranscriptionDisabledError,
@@ -360,6 +434,7 @@ describe('createTranscriptionServiceFromEnv', () => {
       enabled: true,
       model: 'Xenova/whisper-base',
       acceptsRawAudio: false,
+      vocabularyCount: 0,
     });
   });
 });

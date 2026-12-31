@@ -12,6 +12,34 @@ export interface SttStatus {
   enabled: boolean;
   model: string | null;
   acceptsRawAudio: boolean;
+  vocabularyCount?: number;
+}
+
+const MAX_STT_VOCABULARY_TERMS = 100;
+const MAX_STT_VOCABULARY_CHARS = 800;
+
+/**
+ * Parses `STT_VOCABULARY` into a deduplicated, bounded list of hint terms.
+ * Terms may be separated by commas, semicolons or newlines.
+ */
+export function parseSttVocabulary(raw?: string): string[] {
+  if (!raw) return [];
+  const result: string[] = [];
+  const seen = new Set<string>();
+
+  for (const part of raw.split(/[,;\n]/)) {
+    const term = part.trim();
+    if (!term) continue;
+    const key = term.toLowerCase();
+    if (seen.has(key)) continue;
+    if (result.length >= MAX_STT_VOCABULARY_TERMS) break;
+    const nextJoined = result.length === 0 ? term : `${result.join(', ')}, ${term}`;
+    if (nextJoined.length > MAX_STT_VOCABULARY_CHARS) break;
+    seen.add(key);
+    result.push(term);
+  }
+
+  return result;
 }
 
 /**
@@ -31,6 +59,7 @@ export interface OpenAICompatibleTranscriptionOptions {
   model: string;
   language?: string;
   providerName?: string;
+  vocabulary?: string[];
 }
 
 const AUDIO_EXTENSION_BY_MIME: Record<string, string> = {
@@ -111,6 +140,9 @@ export class OpenAICompatibleTranscriptionService implements TranscriptionServic
     formData.append('model', this.options.model);
     formData.append('language', this.language);
     formData.append('response_format', 'json');
+    if (this.options.vocabulary && this.options.vocabulary.length > 0) {
+      formData.append('prompt', this.options.vocabulary.join(', '));
+    }
 
     try {
       const response = await fetch(this.options.apiUrl, {
@@ -318,6 +350,7 @@ export interface TranscriptionServiceFromEnv {
 export function createTranscriptionServiceFromEnv(): TranscriptionServiceFromEnv {
   const rawProvider = readEnv('STT_PROVIDER')?.toLowerCase() ?? 'auto';
   const language = readEnv('STT_LANGUAGE') ?? 'es';
+  const vocabulary = parseSttVocabulary(process.env.STT_VOCABULARY);
 
   if (rawProvider === 'disabled') {
     return {
@@ -327,6 +360,7 @@ export function createTranscriptionServiceFromEnv(): TranscriptionServiceFromEnv
         enabled: false,
         model: null,
         acceptsRawAudio: false,
+        vocabularyCount: vocabulary.length,
       },
     };
   }
@@ -347,6 +381,7 @@ export function createTranscriptionServiceFromEnv(): TranscriptionServiceFromEnv
       model,
       language,
       providerName: 'groq',
+      vocabulary,
     });
     return {
       service,
@@ -355,6 +390,7 @@ export function createTranscriptionServiceFromEnv(): TranscriptionServiceFromEnv
         enabled: true,
         model,
         acceptsRawAudio: true,
+        vocabularyCount: vocabulary.length,
       },
     };
   }
@@ -373,6 +409,7 @@ export function createTranscriptionServiceFromEnv(): TranscriptionServiceFromEnv
       model,
       language,
       providerName: 'openai-compatible',
+      vocabulary,
     });
     return {
       service,
@@ -381,6 +418,7 @@ export function createTranscriptionServiceFromEnv(): TranscriptionServiceFromEnv
         enabled: true,
         model,
         acceptsRawAudio: true,
+        vocabularyCount: vocabulary.length,
       },
     };
   }
@@ -393,6 +431,7 @@ export function createTranscriptionServiceFromEnv(): TranscriptionServiceFromEnv
       enabled: true,
       model,
       acceptsRawAudio: false,
+      vocabularyCount: vocabulary.length,
     },
   };
 }

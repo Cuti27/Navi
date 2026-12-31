@@ -5,6 +5,7 @@ import { Hono, type Context } from 'hono';
 import type { PrototypeManager } from '../prototypes/prototype-manager.js';
 import type { PreviewTokenService } from './preview-token.js';
 import { isPreviewAllowCdns } from '../config/limits.js';
+import { PREVIEW_INSPECT_SCRIPT } from './preview-inspect-script.js';
 
 export function buildPreviewContentSecurityPolicy(allowCdns = isPreviewAllowCdns()): string {
   if (!allowCdns) {
@@ -75,9 +76,10 @@ function escapeHtml(value: string): string {
     .replaceAll("'", '&#39;');
 }
 
-function renderPinPage(title: string, error?: string): string {
+function renderPinPage(title: string, error?: string, inspect = false): string {
   const safeTitle = escapeHtml(title);
   const errorBlock = error ? `<p class="error" role="alert">${escapeHtml(error)}</p>` : '';
+  const inspectInput = inspect ? '\n    <input type="hidden" name="inspect" value="1">' : '';
   return `<!doctype html>
 <html lang="es">
 <head>
@@ -192,7 +194,7 @@ function renderPinPage(title: string, error?: string): string {
   ${errorBlock}
   <form action="./__auth" method="POST">
     <label for="pin">PIN</label>
-    <input id="pin" type="password" inputmode="numeric" name="pin" autocomplete="one-time-code" required autofocus>
+    <input id="pin" type="password" inputmode="numeric" name="pin" autocomplete="one-time-code" required autofocus>${inspectInput}
     <button type="submit">Desbloquear</button>
   </form>
   <p class="meta"><span>Precision CAD</span><span>isoPulse</span></p>
@@ -243,11 +245,33 @@ export interface PreviewServerOptions {
   tokenService: PreviewTokenService;
   allowCdns?: boolean;
   cookieSecret?: string;
+  naviPublicUrl?: string;
+}
+
+export function hasInspectFlag(c: Context): boolean {
+  return c.req.query('inspect') === '1';
+}
+
+function sanitizeNaviUrl(raw: string): string {
+  const trimmed = raw.trim();
+  if (!trimmed) return '';
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
+      return trimmed;
+    }
+  } catch {
+    // Invalid URLs are omitted from the injected script tag.
+  }
+  return '';
 }
 
 export function createPreviewApp(options: PreviewServerOptions): Hono {
   const { prototypeManager, tokenService } = options;
   const app = new Hono();
+  const naviPublicUrl = sanitizeNaviUrl(
+    options.naviPublicUrl ?? (process.env.NAVI_PUBLIC_URL?.trim() || ''),
+  );
   const securityHeaders: Record<string, string> = {
     'Content-Security-Policy': buildPreviewContentSecurityPolicy(
       options.allowCdns ?? isPreviewAllowCdns(),
@@ -333,7 +357,20 @@ export function createPreviewApp(options: PreviewServerOptions): Hono {
     }
   });
 
-  const serveFile = async (slug: string, relPath: string): Promise<Response> => {
+  const injectInspectScript = (html: string, slug: string, token: string): string => {
+    const scriptTag = `<script src="/p/${escapeHtml(slug)}/${escapeHtml(token)}/__navi_inspect.js" defer data-slug="${escapeHtml(slug)}" data-navi-url="${escapeHtml(naviPublicUrl)}"></script>`;
+    const match = /<\/body>/i.exec(html);
+    if (!match) {
+      return `${html}${scriptTag}`;
+    }
+    return `${html.slice(0, match.index)}${scriptTag}${html.slice(match.index)}`;
+  };
+
+  const serveFile = async (
+    slug: string,
+    relPath: string,
+    options?: { token?: string; inspect?: boolean },
+  ): Promise<Response> => {
     let absolutePath: string;
     try {
       absolutePath = await prototypeManager.resolveStaticFile(slug, relPath);
@@ -352,10 +389,21 @@ export function createPreviewApp(options: PreviewServerOptions): Hono {
         headers: { 'Content-Type': 'application/json' },
       });
     }
+    const contentType = getPreviewMimeType(absolutePath);
+    if (options?.inspect && options.token && contentType.startsWith('text/html')) {
+      const html = injectInspectScript(data.toString('utf8'), slug, options.token);
+      return new Response(html, {
+        status: 200,
+        headers: {
+          'Content-Type': contentType,
+          'Content-Length': String(Buffer.byteLength(html, 'utf8')),
+        },
+      });
+    }
     return new Response(new Uint8Array(data), {
       status: 200,
       headers: {
-        'Content-Type': getPreviewMimeType(absolutePath),
+        'Content-Type': contentType,
         'Content-Length': String(data.byteLength),
       },
     });
@@ -364,6 +412,27 @@ export function createPreviewApp(options: PreviewServerOptions): Hono {
   const checkToken = (slug: string, token: string): boolean => {
     return tokenService.verify(slug, token).valid;
   };
+
+  app.get('/p/:slug/:token/__navi_inspect.js', async (c) => {
+    const slug = c.req.param('slug');
+    const token = c.req.param('token');
+    if (!checkToken(slug, token)) {
+      return c.json({ error: 'Forbidden' }, 403);
+    }
+    try {
+      await prototypeManager.get(slug);
+      const authState = await prototypeManager.getAuthState(slug);
+      if (authState.protected && !hasValidPinCookie(c, slug, authState.authHash ?? '')) {
+        return c.json({ error: 'PIN required' }, 401);
+      }
+    } catch {
+      return c.json({ error: 'Not found' }, 404);
+    }
+    return new Response(PREVIEW_INSPECT_SCRIPT, {
+      status: 200,
+      headers: { 'Content-Type': 'text/javascript; charset=utf-8' },
+    });
+  });
 
   app.get('/p/:slug/:token', async (c) => {
     const slug = c.req.param('slug');
@@ -376,7 +445,8 @@ export function createPreviewApp(options: PreviewServerOptions): Hono {
     } catch {
       return c.json({ error: 'Not found' }, 404);
     }
-    return c.redirect(`/p/${slug}/${token}/`, 302);
+    const query = hasInspectFlag(c) ? '?inspect=1' : '';
+    return c.redirect(`/p/${slug}/${token}/${query}`, 302);
   });
 
   app.get('/p/:slug/:token/', async (c) => {
@@ -396,10 +466,11 @@ export function createPreviewApp(options: PreviewServerOptions): Hono {
     } catch {
       return c.json({ error: 'Not found' }, 404);
     }
+    const inspect = hasInspectFlag(c);
     if (authState.protected && !hasValidPinCookie(c, slug, authState.authHash ?? '')) {
-      return htmlResponse(renderPinPage(title), 401);
+      return htmlResponse(renderPinPage(title, undefined, inspect), 401);
     }
-    return await serveFile(slug, entryFile);
+    return await serveFile(slug, entryFile, { token, inspect });
   });
 
   app.get('/p/:slug/:token/*', async (c) => {
@@ -422,7 +493,7 @@ export function createPreviewApp(options: PreviewServerOptions): Hono {
     if (!relPath) {
       return c.json({ error: 'Not found' }, 404);
     }
-    return await serveFile(slug, relPath);
+    return await serveFile(slug, relPath, { token, inspect: hasInspectFlag(c) });
   });
 
   app.post('/p/:slug/:token/__auth', async (c) => {
@@ -439,24 +510,33 @@ export function createPreviewApp(options: PreviewServerOptions): Hono {
     } catch {
       return c.json({ error: 'Not found' }, 404);
     }
-    if (!authState.protected) {
-      return new Response(null, {
-        status: 303,
-        headers: { Location: `/p/${slug}/${token}/` },
-      });
-    }
-    const rateKey = rateKeyFor(c, slug);
-    if (isRateLimited(rateKey)) {
-      return htmlResponse(renderPinPage(title, 'Demasiados intentos. Espera unos minutos.'), 429);
-    }
     let pin = '';
+    let bodyInspect = false;
     try {
       const body = await c.req.parseBody();
       if (typeof body.pin === 'string') {
         pin = body.pin;
       }
+      if (body.inspect === '1') {
+        bodyInspect = true;
+      }
     } catch {
       pin = '';
+    }
+    const inspect = hasInspectFlag(c) || bodyInspect;
+    const redirectQuery = inspect ? '?inspect=1' : '';
+    if (!authState.protected) {
+      return new Response(null, {
+        status: 303,
+        headers: { Location: `/p/${slug}/${token}/${redirectQuery}` },
+      });
+    }
+    const rateKey = rateKeyFor(c, slug);
+    if (isRateLimited(rateKey)) {
+      return htmlResponse(
+        renderPinPage(title, 'Demasiados intentos. Espera unos minutos.', inspect),
+        429,
+      );
     }
     let valid = false;
     try {
@@ -466,7 +546,7 @@ export function createPreviewApp(options: PreviewServerOptions): Hono {
     }
     if (!valid) {
       recordFailure(rateKey);
-      return htmlResponse(renderPinPage(title, 'PIN incorrecto'), 401);
+      return htmlResponse(renderPinPage(title, 'PIN incorrecto', inspect), 401);
     }
     attempts.delete(rateKey);
     const exp = Math.floor(Date.now() / 1000) + PIN_COOKIE_TTL_SECONDS;
@@ -475,7 +555,7 @@ export function createPreviewApp(options: PreviewServerOptions): Hono {
     return new Response(null, {
       status: 303,
       headers: {
-        Location: `/p/${slug}/${token}/`,
+        Location: `/p/${slug}/${token}/${redirectQuery}`,
         'Set-Cookie': cookie,
       },
     });
