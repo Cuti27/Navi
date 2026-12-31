@@ -24,11 +24,17 @@ const sessions = ref<Session[]>([]);
 const isLoading = ref(false);
 const searchOpen = ref(false);
 const forYouTotal = ref(0);
+const deletingSessionId = ref<string | null>(null);
+const deleteError = ref('');
 const agentWorking = computed(
   () =>
     agent.state === 'thinking' || agent.state === 'tool-calling' || agent.state === 'compacting',
 );
 let abortController: AbortController | null = null;
+let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+let reconnectAttempt = 0;
+let isMounted = false;
+let unmounted = false;
 
 async function loadForYouCount() {
   try {
@@ -50,6 +56,23 @@ function handleGlobalKeydown(event: KeyboardEvent) {
   }
 }
 
+function syncAgentStateFromSessions() {
+  const hasToolCalling = sessions.value.some((session) => session.runState === 'tool-calling');
+  const hasThinking = sessions.value.some((session) => session.runState === 'thinking');
+  const hasAwaitingApproval = sessions.value.some(
+    (session) =>
+      session.runState === 'awaiting-approval' || (session.pendingApprovalsCount ?? 0) > 0,
+  );
+  const hasError = sessions.value.some((session) => session.runState === 'error');
+
+  let nextState: SessionRunState = 'idle';
+  if (hasToolCalling) nextState = 'tool-calling';
+  else if (hasThinking) nextState = 'thinking';
+  else if (hasAwaitingApproval) nextState = 'awaiting-approval';
+  else if (hasError) nextState = 'error';
+  agent.setState(nextState);
+}
+
 async function loadSessions() {
   isLoading.value = true;
   try {
@@ -57,6 +80,7 @@ async function loadSessions() {
   } finally {
     isLoading.value = false;
   }
+  syncAgentStateFromSessions();
 }
 
 async function createNewSession() {
@@ -65,19 +89,27 @@ async function createNewSession() {
 }
 
 async function deleteSession(id: string) {
-  await api.deleteSession(id);
-  await loadSessions();
+  if (deletingSessionId.value) return;
+  deletingSessionId.value = id;
+  deleteError.value = '';
+  try {
+    await api.deleteSession(id);
+    await loadSessions();
+    await loadForYouCount();
+  } catch (err) {
+    console.error('Failed to delete session', err);
+    deleteError.value = 'No se pudo eliminar la conversación. Inténtalo de nuevo.';
+  } finally {
+    deletingSessionId.value = null;
+  }
 }
 
 function goToSession(id: string) {
   router.push(`/chat/${id}`);
 }
 
-function updateSessionStatus(update: SessionStatusUpdate) {
-  const index = sessions.value.findIndex((session) => session.id === update.sessionId);
-  if (index < 0) return;
-  const current = sessions.value[index]!;
-  sessions.value[index] = {
+function applySessionStatus(current: Session, update: SessionStatusUpdate): Session {
+  return {
     ...current,
     runState: update.runState ?? current.runState,
     statusMessage:
@@ -92,6 +124,13 @@ function updateSessionStatus(update: SessionStatusUpdate) {
         ? update.openQuestionsCount
         : current.openQuestionsCount,
   };
+}
+
+function updateSessionStatus(update: SessionStatusUpdate) {
+  const index = sessions.value.findIndex((session) => session.id === update.sessionId);
+  if (index < 0) return;
+  const current = sessions.value[index]!;
+  sessions.value[index] = applySessionStatus(current, update);
 }
 
 function parseSseBlock(block: string): { event: string; data: string } | null {
@@ -119,15 +158,29 @@ function handleSessionEvent(event: string, data: string) {
     try {
       const parsed = JSON.parse(data) as unknown;
       if (!Array.isArray(parsed)) return;
+      const updates = new Map<string, SessionStatusUpdate>();
       for (const item of parsed) {
         if (
           item &&
           typeof item === 'object' &&
           typeof (item as SessionStatusUpdate).sessionId === 'string'
         ) {
-          updateSessionStatus(item as SessionStatusUpdate);
+          const update = item as SessionStatusUpdate;
+          updates.set(update.sessionId, update);
         }
       }
+      sessions.value = sessions.value.map((session) => {
+        const update = updates.get(session.id);
+        if (update) return applySessionStatus(session, update);
+        return {
+          ...session,
+          runState: 'idle',
+          statusMessage: null,
+          pendingApprovalsCount: 0,
+          openQuestionsCount: 0,
+        };
+      });
+      syncAgentStateFromSessions();
     } catch {
       // Ignore malformed payloads.
     }
@@ -142,7 +195,16 @@ function handleSessionEvent(event: string, data: string) {
         typeof parsed === 'object' &&
         typeof (parsed as SessionStatusUpdate).sessionId === 'string'
       ) {
-        updateSessionStatus(parsed as SessionStatusUpdate);
+        const update = parsed as SessionStatusUpdate;
+        updateSessionStatus(update);
+        syncAgentStateFromSessions();
+        if (
+          update.runState === 'idle' ||
+          update.runState === 'awaiting-approval' ||
+          update.runState === 'error'
+        ) {
+          void loadForYouCount();
+        }
       }
     } catch {
       // Ignore malformed payloads.
@@ -150,14 +212,46 @@ function handleSessionEvent(event: string, data: string) {
   }
 }
 
+function clearReconnectTimer() {
+  if (reconnectTimer !== null) {
+    clearTimeout(reconnectTimer);
+    reconnectTimer = null;
+  }
+}
+
+function scheduleReconnect() {
+  if (!isMounted || unmounted) return;
+  if (reconnectTimer !== null) return;
+  const delay = Math.min(2000 * 2 ** reconnectAttempt, 15000);
+  reconnectAttempt += 1;
+  reconnectTimer = setTimeout(() => {
+    reconnectTimer = null;
+    if (!isMounted || unmounted) return;
+    void loadSessions().catch(() => {});
+    void loadForYouCount();
+    void subscribeSessionEvents();
+  }, delay);
+}
+
 async function subscribeSessionEvents() {
+  if (!isMounted || unmounted) return;
+  clearReconnectTimer();
   const controller = new AbortController();
   abortController = controller;
+  let streamOpened = false;
   try {
     const response = await api.openSessionsEvents?.(controller.signal);
-    if (!response || !response.ok) return;
+    if (!response || !response.ok) {
+      scheduleReconnect();
+      return;
+    }
     const contentType = response.headers?.get('content-type') ?? '';
-    if (!contentType.includes('text/event-stream') || !response.body) return;
+    if (!contentType.includes('text/event-stream') || !response.body) {
+      scheduleReconnect();
+      return;
+    }
+    streamOpened = true;
+    reconnectAttempt = 0;
 
     const reader = response.body.getReader();
     const decoder = new TextDecoder();
@@ -181,22 +275,54 @@ async function subscribeSessionEvents() {
     }
   } catch {
     // SSE is best-effort: ignore failures (e.g. E2E mocks without this endpoint).
+    if (isMounted && !unmounted && !controller.signal.aborted) {
+      scheduleReconnect();
+    }
   } finally {
     if (abortController === controller) abortController = null;
+    if (streamOpened && isMounted && !unmounted && !controller.signal.aborted) {
+      scheduleReconnect();
+    }
   }
 }
 
-onMounted(() => {
-  void loadSessions();
+function handleVisibilityChange() {
+  if (document.visibilityState === 'visible') {
+    void loadSessions().catch(() => {});
+    void loadForYouCount();
+  }
+}
+
+function handleOnline() {
+  void loadSessions().catch(() => {});
   void loadForYouCount();
-  void subscribeSessionEvents();
+}
+
+onMounted(() => {
+  isMounted = true;
+  unmounted = false;
+  void loadSessions()
+    .catch((err) => {
+      console.error('Failed to load sessions', err);
+    })
+    .finally(() => {
+      if (isMounted && !unmounted) void subscribeSessionEvents();
+    });
+  void loadForYouCount();
   window.addEventListener('keydown', handleGlobalKeydown);
+  document.addEventListener('visibilitychange', handleVisibilityChange);
+  window.addEventListener('online', handleOnline);
 });
 
 onBeforeUnmount(() => {
+  isMounted = false;
+  unmounted = true;
+  clearReconnectTimer();
   abortController?.abort();
   abortController = null;
   window.removeEventListener('keydown', handleGlobalKeydown);
+  document.removeEventListener('visibilitychange', handleVisibilityChange);
+  window.removeEventListener('online', handleOnline);
 });
 </script>
 
@@ -376,6 +502,22 @@ onBeforeUnmount(() => {
         </div>
       </div>
       <ScrollArea class="flex-1 min-h-0 min-w-0 p-4">
+        <div
+          v-if="deleteError"
+          data-testid="delete-session-error"
+          role="alert"
+          class="mb-3 flex min-w-0 items-start justify-between gap-2 rounded-[4px] border border-destructive/30 bg-destructive/10 px-3 py-2 text-sm text-destructive"
+        >
+          <span class="min-w-0 break-words">{{ deleteError }}</span>
+          <button
+            type="button"
+            class="shrink-0 rounded-[4px] px-1.5 font-mono text-xs transition-colors duration-150 hover:bg-destructive/10"
+            aria-label="Cerrar error"
+            @click="deleteError = ''"
+          >
+            ×
+          </button>
+        </div>
         <NuxtLink
           v-if="forYouTotal > 0"
           to="/for-you"
