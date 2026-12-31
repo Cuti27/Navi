@@ -1,8 +1,9 @@
 <script setup lang="ts">
-import { Activity, Boxes, Plus } from 'lucide-vue-next';
+import { Activity, AlertCircle, Boxes, CalendarClock, Inbox, Plus, Search } from 'lucide-vue-next';
 import { Button, buttonVariants } from '@/components/ui/button';
 import { ScrollArea } from '@/components/ui/scroll-area';
 import NaviFaceV3 from '@/components/navi/NaviFaceV3.vue';
+import GlobalSearchModal from '@/components/search/GlobalSearchModal.vue';
 import SessionList from '@/components/session/SessionList.vue';
 import type { Session, SessionRunState } from '~/lib/types';
 
@@ -11,6 +12,8 @@ interface SessionStatusUpdate {
   runState?: SessionRunState;
   statusMessage?: string | null;
   pendingApprovalsCount?: number;
+  unread?: boolean;
+  openQuestionsCount?: number;
 }
 
 const api = useNaviApi();
@@ -19,7 +22,29 @@ const agent = useAgentStore();
 
 const sessions = ref<Session[]>([]);
 const isLoading = ref(false);
+const searchOpen = ref(false);
+const forYouTotal = ref(0);
 let abortController: AbortController | null = null;
+
+async function loadForYouCount() {
+  try {
+    const response = await api.getForYou?.();
+    if (!response) return;
+    const counts = response.counts;
+    forYouTotal.value =
+      counts?.total ??
+      (counts?.approvals ?? 0) + (counts?.questions ?? 0) + (counts?.unreadSessions ?? 0);
+  } catch {
+    // Best effort counter: ignore failures (e.g. older backend or mocks).
+  }
+}
+
+function handleGlobalKeydown(event: KeyboardEvent) {
+  if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') {
+    event.preventDefault();
+    searchOpen.value = true;
+  }
+}
 
 async function loadSessions() {
   isLoading.value = true;
@@ -57,6 +82,11 @@ function updateSessionStatus(update: SessionStatusUpdate) {
       update.pendingApprovalsCount !== undefined
         ? update.pendingApprovalsCount
         : current.pendingApprovalsCount,
+    unread: update.unread !== undefined ? update.unread : current.unread,
+    openQuestionsCount:
+      update.openQuestionsCount !== undefined
+        ? update.openQuestionsCount
+        : current.openQuestionsCount,
   };
 }
 
@@ -154,12 +184,15 @@ async function subscribeSessionEvents() {
 
 onMounted(() => {
   void loadSessions();
+  void loadForYouCount();
   void subscribeSessionEvents();
+  window.addEventListener('keydown', handleGlobalKeydown);
 });
 
 onBeforeUnmount(() => {
   abortController?.abort();
   abortController = null;
+  window.removeEventListener('keydown', handleGlobalKeydown);
 });
 </script>
 
@@ -179,10 +212,47 @@ onBeforeUnmount(() => {
       class="relative z-10 flex-1 min-h-0 bg-background rounded-t-2xl -mt-6 flex flex-col shadow-[0_-4px_20px_rgba(0,0,0,0.08)] md:h-full md:rounded-none md:mt-0 md:shadow-none"
     >
       <div
-        class="p-4 md:px-6 border-b border-border flex items-center justify-between shrink-0 bg-background rounded-t-2xl pt-safe"
+        class="p-4 md:px-6 border-b border-border flex flex-wrap items-center justify-between gap-2 shrink-0 bg-background rounded-t-2xl pt-safe"
       >
-        <h1 class="headline-md">Conversaciones</h1>
-        <div class="flex shrink-0 items-center gap-2">
+        <h1 class="headline-md shrink-0">Conversaciones</h1>
+        <div class="flex min-w-0 flex-wrap items-center justify-end gap-1.5">
+          <Button
+            variant="outline"
+            size="sm"
+            data-testid="open-search-button"
+            aria-label="Buscar"
+            class="h-9 w-9 px-0"
+            @click="searchOpen = true"
+          >
+            <Search class="h-4 w-4" />
+          </Button>
+          <NuxtLink
+            to="/for-you"
+            data-testid="for-you-link"
+            aria-label="Para ti"
+            :class="buttonVariants({ variant: 'outline', size: 'sm' })"
+            class="h-9 px-2.5"
+          >
+            <Inbox class="h-4 w-4" />
+            <span class="hidden sm:inline">Para ti</span>
+            <span
+              v-if="forYouTotal > 0"
+              data-testid="for-you-badge"
+              class="inline-flex min-w-5 items-center justify-center rounded-full bg-primary px-1.5 py-0.5 font-mono text-[10px] font-bold leading-none tabular-nums text-primary-foreground"
+            >
+              {{ forYouTotal }}
+            </span>
+          </NuxtLink>
+          <NuxtLink
+            to="/schedules"
+            data-testid="schedules-link"
+            aria-label="Programadas"
+            :class="buttonVariants({ variant: 'outline', size: 'sm' })"
+            class="h-9 px-2.5"
+          >
+            <CalendarClock class="h-4 w-4" />
+            <span class="hidden sm:inline">Programadas</span>
+          </NuxtLink>
           <NuxtLink
             to="/prototypes"
             aria-label="Prototipos"
@@ -205,9 +275,27 @@ onBeforeUnmount(() => {
           </Button>
         </div>
       </div>
-      <ScrollArea class="flex-1 p-4">
+      <ScrollArea class="flex-1 min-h-0 min-w-0 p-4">
+        <NuxtLink
+          v-if="forYouTotal > 0"
+          to="/for-you"
+          data-testid="attention-banner"
+          class="mb-3 flex w-full min-w-0 items-center justify-between gap-2 rounded-[4px] border border-primary/40 bg-primary/10 px-3 py-2.5 text-left transition-colors duration-150 hover:bg-primary/15"
+        >
+          <span class="flex min-w-0 items-center gap-2">
+            <AlertCircle class="h-4 w-4 shrink-0 text-primary" />
+            <span class="min-w-0 truncate text-sm font-medium text-foreground"
+              >Requiere atención</span
+            >
+          </span>
+          <span class="shrink-0 font-mono text-xs font-bold tabular-nums text-primary">{{
+            forYouTotal
+          }}</span>
+        </NuxtLink>
         <SessionList :sessions="sessions" @select="goToSession" @delete="deleteSession" />
       </ScrollArea>
     </div>
   </div>
+
+  <GlobalSearchModal :open="searchOpen" @close="searchOpen = false" @select="goToSession" />
 </template>
