@@ -4,7 +4,7 @@ import { Button } from '@/components/ui/button';
 import { Textarea } from '@/components/ui/textarea';
 import { blobToWav16k } from '~/lib/audio';
 import { compressImageFile } from '~/lib/image';
-import type { UploadedFile } from '~/lib/types';
+import type { SkillSummary, UploadedFile } from '~/lib/types';
 
 const MAX_IMAGES = 5;
 
@@ -16,17 +16,27 @@ interface PendingImage {
 
 const text = defineModel<string>({ default: '' });
 
-const props = defineProps<{
-  disabled?: boolean;
-  isStreaming?: boolean;
-  acceptsRawAudio?: boolean;
-  sessionId?: string;
-}>();
+const props = withDefaults(
+  defineProps<{
+    disabled?: boolean;
+    isStreaming?: boolean;
+    acceptsRawAudio?: boolean;
+    sessionId?: string;
+    skills?: SkillSummary[];
+    allowMidRunInput?: boolean;
+  }>(),
+  {
+    skills: () => [],
+    allowMidRunInput: false,
+  },
+);
 
 const emit = defineEmits<{
   send: [];
   'send-with-attachments': [payload: { text: string; attachments: UploadedFile[] }];
   stop: [];
+  queue: [payload: { text: string; attachments: UploadedFile[] }];
+  redirect: [payload: { text: string; attachments: UploadedFile[] }];
   transcribed: [text: string];
   transcribing: [transcribing: boolean];
   'transcribed-error': [message: string];
@@ -39,6 +49,11 @@ const isUploadingImages = ref(false);
 const inlineError = ref<string | null>(null);
 const pendingImages = ref<PendingImage[]>([]);
 const fileInputEl = ref<HTMLInputElement | null>(null);
+const selectedSlashIndex = ref(0);
+const slashDismissed = ref(false);
+
+const midRun = computed(() => Boolean(props.isStreaming && props.allowMidRunInput));
+const inputDisabled = computed(() => Boolean(props.disabled) && !midRun.value);
 
 const formattedDuration = computed(() => {
   const totalSeconds = Math.floor(durationMs.value / 1000);
@@ -49,11 +64,55 @@ const formattedDuration = computed(() => {
 
 const canSend = computed(
   () =>
-    !props.disabled &&
+    !inputDisabled.value &&
     !isRecording.value &&
     !isTranscribing.value &&
     !isUploadingImages.value &&
     (text.value.trim().length > 0 || pendingImages.value.length > 0),
+);
+
+const canMidRunAction = computed(
+  () =>
+    !isRecording.value &&
+    !isTranscribing.value &&
+    !isUploadingImages.value &&
+    (text.value.trim().length > 0 || pendingImages.value.length > 0),
+);
+
+const slashMatches = computed<SkillSummary[]>(() => {
+  if (inputDisabled.value) return [];
+  const value = text.value;
+  if (!value.startsWith('/')) return [];
+  if (/[\s\n]/.test(value)) return [];
+  const query = value.slice(1).toLowerCase();
+  return props.skills.filter((skill) => {
+    const command = skill.command.toLowerCase();
+    const name = skill.name.toLowerCase();
+    return command.includes(query) || name.includes(query);
+  });
+});
+
+const slashOpen = computed(
+  () => !slashDismissed.value && slashMatches.value.length > 0 && !inputDisabled.value,
+);
+
+watch(
+  () => text.value,
+  () => {
+    slashDismissed.value = false;
+    selectedSlashIndex.value = 0;
+  },
+);
+
+watch(
+  () => slashMatches.value.length,
+  (length) => {
+    if (length === 0) {
+      selectedSlashIndex.value = 0;
+    } else if (selectedSlashIndex.value >= length) {
+      selectedSlashIndex.value = length - 1;
+    }
+  },
 );
 
 watch(error, (message) => {
@@ -63,13 +122,19 @@ watch(error, (message) => {
   }
 });
 
+function selectSkill(skill: SkillSummary) {
+  text.value = `/${skill.command} `;
+  slashDismissed.value = true;
+  selectedSlashIndex.value = 0;
+}
+
 function extractImageFiles(files: FileList | File[] | null | undefined): File[] {
   if (!files) return [];
   return Array.from(files).filter((file) => file.type.startsWith('image/'));
 }
 
 function addImages(files: File[]) {
-  if (props.disabled) return;
+  if (inputDisabled.value) return;
   const images = files.filter((file) => file.type.startsWith('image/'));
   const remaining = MAX_IMAGES - pendingImages.value.length;
   if (images.length === 0 || remaining <= 0) return;
@@ -97,8 +162,16 @@ function clearPendingImages() {
   pendingImages.value = [];
 }
 
+function attachmentsUnavailable() {
+  return (
+    inputDisabled.value ||
+    (Boolean(props.isStreaming) && !props.allowMidRunInput) ||
+    pendingImages.value.length >= MAX_IMAGES
+  );
+}
+
 function openFilePicker() {
-  if (props.disabled || props.isStreaming || pendingImages.value.length >= MAX_IMAGES) return;
+  if (attachmentsUnavailable()) return;
   fileInputEl.value?.click();
 }
 
@@ -133,15 +206,9 @@ function handleDrop(event: DragEvent) {
   if (files.length > 0) addImages(files);
 }
 
-async function handleSend() {
-  if (!canSend.value) return;
-
-  if (pendingImages.value.length === 0) {
-    emit('send');
-    return;
-  }
-
-  if (!props.sessionId) return;
+async function uploadPendingImages(): Promise<UploadedFile[] | null> {
+  if (pendingImages.value.length === 0) return [];
+  if (!props.sessionId) return null;
 
   isUploadingImages.value = true;
   inlineError.value = null;
@@ -154,12 +221,46 @@ async function handleSend() {
       }),
     );
     clearPendingImages();
-    emit('send-with-attachments', { text: text.value.trim(), attachments });
+    return attachments;
   } catch (err) {
     inlineError.value = err instanceof Error ? err.message : 'No se pudieron subir las imágenes';
+    return null;
   } finally {
     isUploadingImages.value = false;
   }
+}
+
+async function handleSend() {
+  if (!canSend.value) return;
+
+  if (pendingImages.value.length === 0) {
+    emit('send');
+    return;
+  }
+
+  const attachments = await uploadPendingImages();
+  if (!attachments) return;
+  emit('send-with-attachments', { text: text.value.trim(), attachments });
+}
+
+async function handleMidRunAction(kind: 'queue' | 'redirect') {
+  if (!canMidRunAction.value) return;
+  const attachments = await uploadPendingImages();
+  if (!attachments) return;
+  const payload = { text: text.value.trim(), attachments };
+  if (kind === 'queue') {
+    emit('queue', payload);
+  } else {
+    emit('redirect', payload);
+  }
+}
+
+function handleQueueClick() {
+  void handleMidRunAction('queue');
+}
+
+function handleRedirectClick() {
+  void handleMidRunAction('redirect');
 }
 
 async function toggleRecording() {
@@ -208,8 +309,39 @@ async function finishRecording() {
 }
 
 function handleKeydown(e: KeyboardEvent) {
+  if (slashOpen.value) {
+    if (e.key === 'ArrowDown') {
+      e.preventDefault();
+      selectedSlashIndex.value = (selectedSlashIndex.value + 1) % slashMatches.value.length;
+      return;
+    }
+    if (e.key === 'ArrowUp') {
+      e.preventDefault();
+      selectedSlashIndex.value =
+        (selectedSlashIndex.value - 1 + slashMatches.value.length) % slashMatches.value.length;
+      return;
+    }
+    if (e.key === 'Enter' || e.key === 'Tab') {
+      e.preventDefault();
+      const skill = slashMatches.value[selectedSlashIndex.value];
+      if (skill) selectSkill(skill);
+      return;
+    }
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      slashDismissed.value = true;
+      return;
+    }
+  }
+
   if (e.key === 'Enter' && !e.shiftKey) {
     e.preventDefault();
+    if (midRun.value) {
+      if (canMidRunAction.value && text.value.trim().length > 0) {
+        void handleMidRunAction('queue');
+      }
+      return;
+    }
     if (canSend.value) {
       void handleSend();
     }
@@ -224,10 +356,42 @@ onBeforeUnmount(() => {
 <template>
   <div
     data-testid="chat-input"
-    class="flex flex-col w-full gap-2"
+    class="relative flex flex-col w-full min-w-0 gap-2"
     @dragover.prevent
     @drop.prevent="handleDrop"
   >
+    <div
+      v-if="slashOpen"
+      data-testid="slash-menu"
+      role="listbox"
+      aria-label="Skills disponibles"
+      class="tech-panel absolute inset-x-0 bottom-full z-20 mb-2 flex max-h-56 min-w-0 flex-col gap-1 overflow-y-auto p-1 shadow-lg"
+    >
+      <button
+        v-for="(skill, index) in slashMatches"
+        :key="skill.slug"
+        type="button"
+        role="option"
+        data-testid="slash-menu-option"
+        :aria-selected="index === selectedSlashIndex"
+        :class="[
+          'flex min-w-0 w-full flex-col items-start gap-0.5 rounded-[4px] border px-2 py-1.5 text-left transition-colors duration-150',
+          index === selectedSlashIndex
+            ? 'border-primary bg-primary/10'
+            : 'border-transparent hover:bg-accent',
+        ]"
+        @click="selectSkill(skill)"
+      >
+        <span class="flex min-w-0 w-full items-center gap-2">
+          <span class="mono-ui truncate text-primary">/{{ skill.command }}</span>
+          <span class="truncate text-xs font-medium text-foreground">{{ skill.name }}</span>
+        </span>
+        <span class="line-clamp-2 w-full text-[11px] text-muted-foreground">
+          {{ skill.description }}
+        </span>
+      </button>
+    </div>
+
     <div v-if="pendingImages.length > 0" data-testid="pending-images" class="flex flex-wrap gap-2">
       <div v-for="image in pendingImages" :key="image.id" class="relative h-14 w-14 shrink-0">
         <img
@@ -248,14 +412,14 @@ onBeforeUnmount(() => {
       </div>
     </div>
 
-    <div class="flex items-end gap-2 w-full">
+    <div class="flex items-end gap-2 w-full min-w-0">
       <Button
         data-testid="mic-button"
         size="icon"
         variant="ghost"
         class="shrink-0"
         :class="isRecording ? 'animate-pulse text-destructive' : ''"
-        :disabled="props.disabled || isTranscribing || isUploadingImages"
+        :disabled="inputDisabled || isTranscribing || isUploadingImages"
         :aria-label="isRecording ? 'Detener grabación' : 'Grabar audio'"
         @click="toggleRecording"
       >
@@ -269,8 +433,8 @@ onBeforeUnmount(() => {
         variant="ghost"
         class="shrink-0"
         :disabled="
-          props.disabled ||
-          props.isStreaming ||
+          inputDisabled ||
+          (Boolean(props.isStreaming) && !props.allowMidRunInput) ||
           isUploadingImages ||
           pendingImages.length >= MAX_IMAGES
         "
@@ -292,24 +456,64 @@ onBeforeUnmount(() => {
       <Textarea
         v-model="text"
         placeholder="Escribe un mensaje..."
-        class="min-h-[44px] max-h-[160px] resize-none flex-1 bg-background"
-        :disabled="props.disabled"
+        class="min-h-[44px] max-h-[160px] resize-none flex-1 min-w-0 bg-background"
+        :disabled="inputDisabled"
         @keydown="handleKeydown"
         @paste="handlePaste"
       />
 
       <Button
-        v-if="props.isStreaming"
+        v-if="props.isStreaming && !midRun"
         data-testid="stop-button"
         size="icon"
         variant="destructive"
+        class="shrink-0"
         aria-label="Detener respuesta"
         @click="emit('stop')"
       >
         <Square class="h-4 w-4" />
       </Button>
-      <Button v-else data-testid="send-button" size="icon" :disabled="!canSend" @click="handleSend">
+      <Button
+        v-else-if="!props.isStreaming"
+        data-testid="send-button"
+        size="icon"
+        class="shrink-0"
+        :disabled="!canSend"
+        aria-label="Enviar mensaje"
+        @click="handleSend"
+      >
         <Send class="h-4 w-4" />
+      </Button>
+    </div>
+
+    <div v-if="midRun" class="flex min-w-0 flex-wrap items-center justify-end gap-2">
+      <button
+        type="button"
+        data-testid="queue-button"
+        class="inline-flex min-h-[36px] items-center justify-center rounded-[4px] border border-border bg-background px-3 font-mono text-xs text-foreground transition-colors duration-150 hover:bg-accent disabled:pointer-events-none disabled:opacity-50"
+        :disabled="!canMidRunAction"
+        @click="handleQueueClick"
+      >
+        Encolar
+      </button>
+      <button
+        type="button"
+        data-testid="redirect-button"
+        class="inline-flex min-h-[36px] items-center justify-center rounded-[4px] border border-primary bg-primary/10 px-3 font-mono text-xs text-primary transition-colors duration-150 hover:bg-primary/20 disabled:pointer-events-none disabled:opacity-50"
+        :disabled="!canMidRunAction"
+        @click="handleRedirectClick"
+      >
+        Redirigir
+      </button>
+      <Button
+        data-testid="stop-button"
+        size="icon-sm"
+        variant="destructive"
+        class="shrink-0"
+        aria-label="Detener respuesta"
+        @click="emit('stop')"
+      >
+        <Square class="h-4 w-4" />
       </Button>
     </div>
 

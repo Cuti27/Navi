@@ -651,4 +651,344 @@ describe('useSseChat', () => {
     expect(fetchMock).not.toHaveBeenCalled();
     expect(chat.messages.value).toHaveLength(0);
   });
+
+  it('resetMessages clears queued messages, open questions and token usage', () => {
+    const chat = useSseChat();
+    chat.queuedMessages.value = [
+      {
+        id: 'q1',
+        message: 'Pendiente',
+        attachmentIds: [],
+        enqueuedAt: new Date().toISOString(),
+      },
+    ];
+    chat.openQuestions.value = [
+      {
+        id: 'question-1',
+        sessionId: 'session-1',
+        title: '¿Color?',
+        prompt: 'Elige uno',
+        options: [],
+        allowFreeText: true,
+        requiresTap: false,
+        status: 'open',
+        createdAt: new Date().toISOString(),
+      },
+    ];
+    chat.tokenUsage.value = {
+      inputTokens: 1,
+      outputTokens: 2,
+      totalInputTokens: 3,
+      totalOutputTokens: 4,
+      modelId: 'test-model',
+    };
+
+    chat.resetMessages();
+
+    expect(chat.queuedMessages.value).toEqual([]);
+    expect(chat.openQuestions.value).toEqual([]);
+    expect(chat.tokenUsage.value).toBeNull();
+  });
+
+  it('handles queue-updated and queued-message-started events', async () => {
+    const queuedItem = {
+      id: 'q1',
+      message: 'Mensaje en cola',
+      attachmentIds: [],
+      enqueuedAt: '2026-01-01T10:00:00.000Z',
+    };
+    stubFetch(() =>
+      makeSseResponse(
+        `event: queue-updated\ndata: ${JSON.stringify({ count: 1, items: [queuedItem] })}\n\n`,
+        'event: queued-message-started\ndata: {"id":"q1","message":"Mensaje en cola","attachmentIds":[]}\n\n',
+        'data: "Respuesta a la cola"\n\n',
+        'event: done\ndata: {"reason":"complete"}\n\n',
+      ),
+    );
+
+    const chat = useSseChat();
+    await chat.sendMessage('session-queue', 'Primero');
+
+    expect(chat.queuedMessages.value).toEqual([queuedItem]);
+    const userMessages = chat.messages.value.filter((message) => message.role === 'user');
+    expect(userMessages.map((message) => message.content)).toContain('Mensaje en cola');
+    const assistantMessages = chat.messages.value.filter((message) => message.role === 'assistant');
+    expect(assistantMessages.some((message) => message.content === 'Respuesta a la cola')).toBe(
+      true,
+    );
+  });
+
+  it('sets statusMessage on redirecting and queued-message-started events', async () => {
+    const chunks = [
+      'event: redirecting\ndata: {"messageId":"m1","message":"Nuevo rumbo"}\n\n',
+      'event: queued-message-started\ndata: {"id":"q1","message":"Siguiente","attachmentIds":[]}\n\n',
+      'data: "Hecho"\n\n',
+      'event: done\ndata: {"reason":"complete"}\n\n',
+    ];
+    const encoder = new TextEncoder();
+    let index = 0;
+    const observed: Array<string | null> = [];
+    let chat: ReturnType<typeof useSseChat>;
+
+    stubFetch(() => {
+      const stream = new ReadableStream<Uint8Array>(
+        {
+          pull(controller) {
+            if (index >= chunks.length) {
+              controller.close();
+              return;
+            }
+            observed.push(chat.statusMessage.value);
+            controller.enqueue(encoder.encode(chunks[index]));
+            index += 1;
+          },
+        },
+        { highWaterMark: 0 },
+      );
+      return new Response(stream, { headers: { 'Content-Type': 'text/event-stream' } });
+    });
+
+    chat = useSseChat();
+    await chat.sendMessage('session-redirect', 'Hola');
+
+    expect(observed).toContain('Redirigiendo respuesta...');
+    expect(observed).toContain('Procesando mensaje en cola...');
+  });
+
+  it('handles usage events and stores token usage', async () => {
+    const usage = {
+      inputTokens: 12,
+      outputTokens: 8,
+      totalInputTokens: 15,
+      totalOutputTokens: 12,
+      modelId: 'gpt-test',
+    };
+    stubFetch(() =>
+      makeSseResponse(
+        `event: usage\ndata: ${JSON.stringify(usage)}\n\n`,
+        'event: done\ndata: {"reason":"complete"}\n\n',
+      ),
+    );
+
+    const chat = useSseChat();
+    await chat.sendMessage('session-usage', 'Hola');
+
+    expect(chat.tokenUsage.value).toEqual(usage);
+  });
+
+  it('handles user-question events without duplicating questions', async () => {
+    const question = {
+      id: 'question-1',
+      sessionId: 'session-1',
+      title: '¿Qué opción?',
+      prompt: 'Elige una',
+      options: [{ id: 'a', label: 'A' }],
+      allowFreeText: true,
+      requiresTap: false,
+      status: 'open',
+      createdAt: '2026-01-01T10:00:00.000Z',
+    };
+    stubFetch(() =>
+      makeSseResponse(
+        `event: user-question\ndata: ${JSON.stringify({ type: 'user-question', ...question })}\n\n`,
+        `event: user-question\ndata: ${JSON.stringify({ type: 'user-question', ...question })}\n\n`,
+        'event: done\ndata: {"reason":"complete"}\n\n',
+      ),
+    );
+
+    const chat = useSseChat();
+    await chat.sendMessage('session-question', 'Hola');
+
+    expect(chat.openQuestions.value).toHaveLength(1);
+    expect(chat.openQuestions.value[0].id).toBe('question-1');
+    expect(chat.openQuestions.value[0].title).toBe('¿Qué opción?');
+  });
+
+  it('attachToActiveRun restores queued messages from the snapshot', async () => {
+    const queued = [
+      {
+        id: 'q1',
+        message: 'Pendiente',
+        attachmentIds: [],
+        enqueuedAt: '2026-01-01T10:00:00.000Z',
+      },
+    ];
+    const fetchMock = vi.fn(() => makeSseResponse('event: done\ndata: {"reason":"complete"}\n\n'));
+    vi.stubGlobal('fetch', fetchMock);
+    const chat = useSseChat();
+
+    const promise = chat.attachToActiveRun('session-attach', {
+      runId: 'run-1',
+      sessionId: 'session-attach',
+      state: 'thinking',
+      statusMessage: 'Pensando...',
+      startedAt: new Date().toISOString(),
+      notifyOnFinish: false,
+      accumulatedText: '',
+      toolResults: [],
+      files: [],
+      pendingApprovals: [],
+      queuedCount: 1,
+      queuedMessages: queued,
+    });
+
+    expect(chat.queuedMessages.value).toEqual(queued);
+    await promise;
+  });
+
+  it('loadOpenQuestions loads open questions for the session', async () => {
+    const question = {
+      id: 'q1',
+      sessionId: 'session-1',
+      title: '¿Seguir?',
+      prompt: 'Elige',
+      options: [],
+      allowFreeText: true,
+      requiresTap: false,
+      status: 'open',
+      createdAt: '2026-01-01T10:00:00.000Z',
+    };
+    const ofetchSpy = vi.fn().mockResolvedValue([question]);
+    vi.stubGlobal('$fetch', ofetchSpy);
+    const chat = useSseChat();
+
+    await chat.loadOpenQuestions('session-1');
+
+    expect(ofetchSpy).toHaveBeenCalledWith(
+      '/sessions/session-1/questions',
+      expect.objectContaining({ query: { status: 'open' } }),
+    );
+    expect(chat.openQuestions.value).toEqual([question]);
+  });
+
+  it('answerOpenQuestion posts the answer and removes the question locally', async () => {
+    const response = {
+      question: { id: 'q1', status: 'answered' },
+      formattedReply: 'Respuesta',
+      continued: true,
+    };
+    const ofetchSpy = vi.fn().mockResolvedValue(response);
+    vi.stubGlobal('$fetch', ofetchSpy);
+    const chat = useSseChat();
+    chat.openQuestions.value = [
+      {
+        id: 'q1',
+        sessionId: 'session-1',
+        title: '¿Seguir?',
+        prompt: 'Elige',
+        options: [],
+        allowFreeText: true,
+        requiresTap: false,
+        status: 'open',
+        createdAt: '2026-01-01T10:00:00.000Z',
+      },
+    ];
+
+    const result = await chat.answerOpenQuestion('q1', {
+      selectedOptionId: 'opt-1',
+      continueInBackground: true,
+    });
+
+    expect(ofetchSpy).toHaveBeenCalledWith(
+      '/questions/q1/answer',
+      expect.objectContaining({
+        method: 'POST',
+        body: { selectedOptionId: 'opt-1', continueInBackground: true },
+      }),
+    );
+    expect(result).toEqual(response);
+    expect(chat.openQuestions.value).toEqual([]);
+  });
+
+  it('dismissOpenQuestion posts dismiss and removes the question locally', async () => {
+    const ofetchSpy = vi.fn().mockResolvedValue({ question: { id: 'q1', status: 'dismissed' } });
+    vi.stubGlobal('$fetch', ofetchSpy);
+    const chat = useSseChat();
+    chat.openQuestions.value = [
+      {
+        id: 'q1',
+        sessionId: 'session-1',
+        title: '¿Seguir?',
+        prompt: 'Elige',
+        options: [],
+        allowFreeText: true,
+        requiresTap: false,
+        status: 'open',
+        createdAt: '2026-01-01T10:00:00.000Z',
+      },
+    ];
+
+    await chat.dismissOpenQuestion('q1');
+
+    expect(ofetchSpy).toHaveBeenCalledWith(
+      '/questions/q1/dismiss',
+      expect.objectContaining({ method: 'POST' }),
+    );
+    expect(chat.openQuestions.value).toEqual([]);
+  });
+
+  it('enqueueMessage and redirectRun send attachment ids', async () => {
+    const ofetchSpy = vi
+      .fn()
+      .mockResolvedValueOnce({ item: { id: 'q1' }, count: 1 })
+      .mockResolvedValueOnce({ item: { id: 'q2' } });
+    vi.stubGlobal('$fetch', ofetchSpy);
+    const chat = useSseChat();
+    const attachment = {
+      id: 'file-1',
+      mediaType: 'image/png',
+      fileName: 'foto.png',
+      size: 10,
+      url: '/api/v1/files/file-1',
+    };
+
+    await chat.enqueueMessage('session-1', 'Mensaje', [attachment]);
+    expect(ofetchSpy).toHaveBeenNthCalledWith(
+      1,
+      '/chat/session-1/queue',
+      expect.objectContaining({
+        method: 'POST',
+        body: { message: 'Mensaje', attachmentIds: ['file-1'] },
+      }),
+    );
+
+    await chat.redirectRun('session-1', 'Redirigir', [attachment]);
+    expect(ofetchSpy).toHaveBeenNthCalledWith(
+      2,
+      '/chat/session-1/redirect',
+      expect.objectContaining({
+        method: 'POST',
+        body: { message: 'Redirigir', attachmentIds: ['file-1'] },
+      }),
+    );
+  });
+
+  it('removeQueuedMessage and clearQueue update local state', async () => {
+    const ofetchSpy = vi
+      .fn()
+      .mockResolvedValueOnce({ removed: true })
+      .mockResolvedValueOnce({ cleared: 1 });
+    vi.stubGlobal('$fetch', ofetchSpy);
+    const chat = useSseChat();
+    chat.queuedMessages.value = [
+      { id: 'q1', message: 'Uno', attachmentIds: [], enqueuedAt: '2026-01-01T10:00:00.000Z' },
+      { id: 'q2', message: 'Dos', attachmentIds: [], enqueuedAt: '2026-01-01T10:01:00.000Z' },
+    ];
+
+    await chat.removeQueuedMessage('session-1', 'q1');
+    expect(ofetchSpy).toHaveBeenNthCalledWith(
+      1,
+      '/chat/session-1/queue/q1',
+      expect.objectContaining({ method: 'DELETE' }),
+    );
+    expect(chat.queuedMessages.value.map((item) => item.id)).toEqual(['q2']);
+
+    await chat.clearQueue('session-1');
+    expect(ofetchSpy).toHaveBeenNthCalledWith(
+      2,
+      '/chat/session-1/queue',
+      expect.objectContaining({ method: 'DELETE' }),
+    );
+    expect(chat.queuedMessages.value).toEqual([]);
+  });
 });

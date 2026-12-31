@@ -378,4 +378,162 @@ describe('ChatInput', () => {
       wrapper.unmount();
     });
   });
+
+  describe('slash skill autocomplete', () => {
+    const skills = [
+      {
+        slug: 'review',
+        name: 'Revisar código',
+        description: 'Revisa cambios locales',
+        command: 'review',
+        tags: ['code'],
+      },
+      {
+        slug: 'resumen',
+        name: 'Resumen ejecutivo',
+        description: 'Genera un resumen',
+        command: 'summarize',
+        tags: ['docs'],
+      },
+    ];
+
+    it('shows matching skills and completes the command on click', async () => {
+      const wrapper = mount(ChatInput, { props: { skills } });
+      const textarea = wrapper.find('textarea');
+      await textarea.setValue('/rev');
+
+      const menu = wrapper.find('[data-testid="slash-menu"]');
+      expect(menu.exists()).toBe(true);
+      const options = wrapper.findAll('[data-testid="slash-menu-option"]');
+      expect(options).toHaveLength(1);
+      expect(options[0].text()).toContain('/review');
+      expect(options[0].text()).toContain('Revisar código');
+
+      await options[0].trigger('click');
+      expect((textarea.element as HTMLTextAreaElement).value).toBe('/review ');
+      expect(wrapper.find('[data-testid="slash-menu"]').exists()).toBe(false);
+    });
+
+    it('navigates with ArrowDown/ArrowUp and completes with Enter or Tab', async () => {
+      const wrapper = mount(ChatInput, { props: { skills } });
+      const textarea = wrapper.find('textarea');
+      await textarea.setValue('/');
+
+      expect(wrapper.findAll('[data-testid="slash-menu-option"]')).toHaveLength(2);
+
+      await textarea.trigger('keydown', { key: 'ArrowDown' });
+      expect(
+        wrapper.findAll('[data-testid="slash-menu-option"]')[1].attributes('aria-selected'),
+      ).toBe('true');
+
+      await textarea.trigger('keydown', { key: 'ArrowUp' });
+      expect(
+        wrapper.findAll('[data-testid="slash-menu-option"]')[0].attributes('aria-selected'),
+      ).toBe('true');
+
+      await textarea.trigger('keydown', { key: 'Tab' });
+      expect((textarea.element as HTMLTextAreaElement).value).toBe('/review ');
+      expect(wrapper.emitted('send')).toBeUndefined();
+
+      await textarea.setValue('/');
+      await textarea.trigger('keydown', { key: 'ArrowDown' });
+      await textarea.trigger('keydown', { key: 'Enter' });
+      expect((textarea.element as HTMLTextAreaElement).value).toBe('/summarize ');
+      expect(wrapper.emitted('send')).toBeUndefined();
+    });
+
+    it('closes the menu with Escape', async () => {
+      const wrapper = mount(ChatInput, { props: { skills } });
+      const textarea = wrapper.find('textarea');
+      await textarea.setValue('/');
+      expect(wrapper.find('[data-testid="slash-menu"]').exists()).toBe(true);
+
+      await textarea.trigger('keydown', { key: 'Escape' });
+      expect(wrapper.find('[data-testid="slash-menu"]').exists()).toBe(false);
+    });
+
+    it('does not show the menu for regular text', async () => {
+      const wrapper = mount(ChatInput, { props: { skills } });
+      await wrapper.find('textarea').setValue('hola /review');
+      expect(wrapper.find('[data-testid="slash-menu"]').exists()).toBe(false);
+    });
+  });
+
+  describe('mid-run queue and redirect', () => {
+    it('keeps the composer enabled and shows queue/redirect/stop actions', async () => {
+      const wrapper = mount(ChatInput, {
+        props: { isStreaming: true, allowMidRunInput: true },
+      });
+
+      expect(wrapper.find('[data-testid="queue-button"]').exists()).toBe(true);
+      expect(wrapper.find('[data-testid="redirect-button"]').exists()).toBe(true);
+      expect(wrapper.find('[data-testid="stop-button"]').exists()).toBe(true);
+      expect(wrapper.find('[data-testid="send-button"]').exists()).toBe(false);
+      expect(wrapper.find('textarea').attributes('disabled')).toBeUndefined();
+      expect(
+        wrapper.find('[data-testid="attach-image-button"]').attributes('disabled'),
+      ).toBeUndefined();
+    });
+
+    it('hides queue and redirect buttons when allowMidRunInput is false', () => {
+      const wrapper = mount(ChatInput, { props: { isStreaming: true } });
+      expect(wrapper.find('[data-testid="queue-button"]').exists()).toBe(false);
+      expect(wrapper.find('[data-testid="redirect-button"]').exists()).toBe(false);
+    });
+
+    it('emits queue and redirect with text and empty attachments', async () => {
+      const wrapper = mount(ChatInput, {
+        props: { isStreaming: true, allowMidRunInput: true },
+      });
+      const textarea = wrapper.find('textarea');
+      await textarea.setValue('Mensaje en cola');
+
+      await wrapper.find('[data-testid="queue-button"]').trigger('click');
+      await flushPromises();
+      expect(wrapper.emitted('queue')).toEqual([[{ text: 'Mensaje en cola', attachments: [] }]]);
+      expect(wrapper.emitted('send')).toBeUndefined();
+
+      await textarea.setValue('Redirigir ahora');
+      await wrapper.find('[data-testid="redirect-button"]').trigger('click');
+      await flushPromises();
+      expect(wrapper.emitted('redirect')).toEqual([[{ text: 'Redirigir ahora', attachments: [] }]]);
+    });
+
+    it('emits queue on Enter instead of send during mid-run input', async () => {
+      const wrapper = mount(ChatInput, {
+        props: { isStreaming: true, allowMidRunInput: true },
+      });
+      const textarea = wrapper.find('textarea');
+      await textarea.setValue('Siguiente paso');
+      await textarea.trigger('keydown', { key: 'Enter', shiftKey: false });
+      await flushPromises();
+
+      expect(wrapper.emitted('queue')).toEqual([[{ text: 'Siguiente paso', attachments: [] }]]);
+      expect(wrapper.emitted('send')).toBeUndefined();
+    });
+
+    it('uploads pending images before emitting queue', async () => {
+      const uploaded = {
+        id: 'file-1',
+        mediaType: 'image/png',
+        fileName: 'foto.png',
+        size: 10,
+        url: '/api/v1/files/file-1',
+      };
+      apiMocks.uploadFile.mockResolvedValue(uploaded);
+
+      const wrapper = mount(ChatInput, {
+        props: { isStreaming: true, allowMidRunInput: true, sessionId: 'session-1' },
+      });
+      await wrapper.find('textarea').setValue('Con imagen');
+      await addFilesThroughInput(wrapper, [makeImageFile()]);
+
+      await wrapper.find('[data-testid="queue-button"]').trigger('click');
+      await flushPromises();
+
+      expect(imageMocks.compressImageFile).toHaveBeenCalled();
+      expect(apiMocks.uploadFile).toHaveBeenCalledWith('session-1', expect.any(Blob), 'foto.png');
+      expect(wrapper.emitted('queue')).toEqual([[{ text: 'Con imagen', attachments: [uploaded] }]]);
+    });
+  });
 });
