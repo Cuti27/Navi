@@ -4,9 +4,11 @@ import {
   Boxes,
   Download,
   ExternalLink,
+  Eye,
   Link as LinkIcon,
   Loader2,
   Lock,
+  MessageSquare,
   Pencil,
   RefreshCw,
   Rocket,
@@ -27,7 +29,7 @@ const actionErrors = ref<Record<string, string>>({});
 const actionNotices = ref<Record<string, string>>({});
 const pendingAction = ref<{
   slug: string;
-  type: 'preview' | 'promote' | 'delete' | 'pin' | 'download' | 'edit';
+  type: 'preview' | 'inspect' | 'promote' | 'delete' | 'pin' | 'download' | 'edit';
 } | null>(null);
 const confirmPromoteSlug = ref<string | null>(null);
 const confirmDeleteSlug = ref<string | null>(null);
@@ -66,6 +68,10 @@ function isBusy(slug: string): boolean {
 
 function isPreviewLoading(slug: string): boolean {
   return pendingAction.value?.slug === slug && pendingAction.value.type === 'preview';
+}
+
+function isInspectLoading(slug: string): boolean {
+  return pendingAction.value?.slug === slug && pendingAction.value.type === 'inspect';
 }
 
 function clearMessages(slug: string) {
@@ -165,6 +171,32 @@ async function openPreview(proto: PrototypeSummary) {
     actionErrors.value = {
       ...actionErrors.value,
       [proto.slug]: 'No se pudo generar un enlace de preview. Inténtalo de nuevo.',
+    };
+  } finally {
+    pendingAction.value = null;
+  }
+}
+
+async function openInspect(proto: PrototypeSummary) {
+  pendingAction.value = { slug: proto.slug, type: 'inspect' };
+  clearMessages(proto.slug);
+  try {
+    const token = await api.createPrototypePreviewToken(proto.slug);
+    proto.previewUrl = token.previewUrl;
+    proto.previewExpiresAt = token.expiresAt;
+    const url = new URL(token.previewUrl);
+    url.searchParams.set('inspect', '1');
+    const opened = window.open(url.toString(), '_blank');
+    if (opened) {
+      opened.opener = null;
+    } else {
+      previewFallbackSlug.value = proto.slug;
+    }
+  } catch (err) {
+    console.error(err);
+    actionErrors.value = {
+      ...actionErrors.value,
+      [proto.slug]: 'No se pudo abrir el modo Inspect. Inténtalo de nuevo.',
     };
   } finally {
     pendingAction.value = null;
@@ -441,11 +473,20 @@ onMounted(() => {
               </p>
 
               <div
-                class="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground"
+                class="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground"
               >
                 <span class="font-mono tabular-nums">
                   Actualizado {{ formatDate(proto.updatedAt) }}
                 </span>
+                <NuxtLink
+                  v-if="proto.sessionId"
+                  :to="`/chat/${proto.sessionId}`"
+                  data-testid="prototype-session-link"
+                  class="inline-flex items-center gap-1 rounded-[4px] font-mono text-[11px] text-primary transition-colors duration-150 hover:underline focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none"
+                >
+                  <MessageSquare class="h-3 w-3" />
+                  Ver chat
+                </NuxtLink>
               </div>
 
               <div
@@ -482,6 +523,19 @@ onMounted(() => {
                   <Loader2 v-if="isPreviewLoading(proto.slug)" class="h-4 w-4 animate-spin" />
                   <ExternalLink v-else class="h-4 w-4" />
                   Abrir preview
+                </Button>
+
+                <Button
+                  data-testid="open-inspect-button"
+                  variant="outline"
+                  size="sm"
+                  class="rounded-[4px] shadow-none transition-colors duration-150"
+                  :disabled="isBusy(proto.slug)"
+                  @click="openInspect(proto)"
+                >
+                  <Loader2 v-if="isInspectLoading(proto.slug)" class="h-4 w-4 animate-spin" />
+                  <Eye v-else class="h-4 w-4" />
+                  Inspect
                 </Button>
 
                 <a

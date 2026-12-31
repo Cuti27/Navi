@@ -2,7 +2,7 @@
 import { ArrowLeft, RefreshCw } from 'lucide-vue-next';
 import { Button } from '@/components/ui/button';
 import { ScrollArea } from '@/components/ui/scroll-area';
-import type { McpService, McpTool, ProvidersStatus } from '~/lib/types';
+import type { McpService, McpTool, ProvidersStatus, SkillSummary } from '~/lib/types';
 
 const api = useNaviApi();
 const router = useRouter();
@@ -10,14 +10,32 @@ const router = useRouter();
 const providers = ref<ProvidersStatus | null>(null);
 const mcpServices = ref<McpService[]>([]);
 const mcpTools = ref<McpTool[]>([]);
+const skills = ref<SkillSummary[]>([]);
 const isLoading = ref(true);
 const error = ref('');
+const skillsError = ref('');
+const isReloadingSkills = ref(false);
+const reloadSkillsError = ref('');
 const toolErrors = ref<Record<string, string>>({});
 const pendingTools = ref<Record<string, boolean>>({});
+
+async function loadSkillsList() {
+  try {
+    const result = await api.getSkills?.();
+    if (result) {
+      skills.value = result.skills ?? [];
+    }
+    skillsError.value = '';
+  } catch (err) {
+    console.error(err);
+    skillsError.value = 'No se pudieron cargar las skills. Inténtalo de nuevo.';
+  }
+}
 
 async function loadStatus() {
   isLoading.value = true;
   error.value = '';
+  const skillsPromise = loadSkillsList();
   try {
     const [providersStatus, services, tools] = await Promise.all([
       api.getProvidersStatus(),
@@ -32,8 +50,37 @@ async function loadStatus() {
     console.error(err);
     error.value = 'No se pudo cargar el estado del sistema. Inténtalo de nuevo.';
   } finally {
+    await skillsPromise;
     isLoading.value = false;
   }
+}
+
+async function reloadSkills() {
+  if (isReloadingSkills.value) return;
+  isReloadingSkills.value = true;
+  reloadSkillsError.value = '';
+  try {
+    const result = await api.reloadSkills?.();
+    if (result) {
+      skills.value = result.skills ?? [];
+      skillsError.value = '';
+    }
+  } catch (err) {
+    console.error(err);
+    reloadSkillsError.value = 'No se pudieron recargar las skills. Inténtalo de nuevo.';
+  } finally {
+    isReloadingSkills.value = false;
+  }
+}
+
+function hasServiceRules(service: McpService): boolean {
+  const rules = service.rules;
+  if (!rules) return false;
+  return (
+    (rules.allowTools?.length ?? 0) > 0 ||
+    (rules.denyTools?.length ?? 0) > 0 ||
+    (rules.autoApproveTools?.length ?? 0) > 0
+  );
 }
 
 function goHome() {
@@ -301,6 +348,41 @@ onMounted(() => {
                 </template>
               </article>
             </div>
+
+            <div
+              v-if="(providers.selectableModels?.length ?? 0) > 0"
+              data-testid="status-selectable-models"
+              class="mt-3 min-w-0 rounded-[4px] border border-border bg-background p-3"
+            >
+              <div class="flex min-w-0 items-center justify-between gap-2">
+                <h3 class="font-mono text-[10px] uppercase tracking-wider text-muted-foreground">
+                  Modelos seleccionables
+                </h3>
+                <span
+                  class="shrink-0 font-mono text-[10px] tracking-wider text-muted-foreground tabular-nums"
+                >
+                  {{ providers.selectableModels?.length ?? 0 }}
+                </span>
+              </div>
+              <ul class="mt-2 flex min-w-0 flex-col gap-1.5">
+                <li
+                  v-for="model in providers.selectableModels ?? []"
+                  :key="model.id"
+                  class="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5 font-mono text-[11px]"
+                >
+                  <span class="min-w-0 break-words text-foreground">{{ model.label }}</span>
+                  <span class="min-w-0 break-all text-[10px] text-muted-foreground">
+                    {{ model.id }}
+                  </span>
+                  <span
+                    v-if="model.role"
+                    class="shrink-0 rounded-[4px] border border-border bg-muted px-1.5 py-0.5 text-[9px] tracking-wider text-muted-foreground uppercase"
+                  >
+                    {{ model.role }}
+                  </span>
+                </li>
+              </ul>
+            </div>
           </section>
 
           <!-- Voz y notificaciones -->
@@ -328,13 +410,25 @@ onMounted(() => {
                   <p class="mt-1 font-mono text-xs break-all text-muted-foreground">
                     {{ providers.stt.model ?? '—' }}
                   </p>
-                  <span
-                    v-if="providers.stt.acceptsRawAudio"
-                    data-testid="stt-raw-audio"
-                    class="mt-2 inline-flex items-center rounded-[4px] border border-border bg-muted px-1.5 py-0.5 font-mono text-[10px] uppercase tracking-wider text-muted-foreground"
+                  <div
+                    v-if="providers.stt.acceptsRawAudio || (providers.stt.vocabularyCount ?? 0) > 0"
+                    class="mt-2 flex min-w-0 flex-wrap items-center gap-1.5"
                   >
-                    AUDIO RAW
-                  </span>
+                    <span
+                      v-if="providers.stt.acceptsRawAudio"
+                      data-testid="stt-raw-audio"
+                      class="inline-flex items-center rounded-[4px] border border-border bg-muted px-1.5 py-0.5 font-mono text-[10px] tracking-wider text-muted-foreground uppercase"
+                    >
+                      AUDIO RAW
+                    </span>
+                    <span
+                      v-if="(providers.stt.vocabularyCount ?? 0) > 0"
+                      data-testid="stt-vocabulary-badge"
+                      class="inline-flex items-center rounded-[4px] border border-border bg-muted px-1.5 py-0.5 font-mono text-[10px] tracking-wider text-muted-foreground uppercase tabular-nums"
+                    >
+                      VOCABULARIO: {{ providers.stt.vocabularyCount }}
+                    </span>
+                  </div>
                 </template>
               </article>
 
@@ -405,6 +499,65 @@ onMounted(() => {
                     >
                       {{ service.error }}
                     </p>
+                    <div
+                      v-if="hasServiceRules(service)"
+                      class="mt-2 flex min-w-0 flex-col gap-1 font-mono text-[10px]"
+                    >
+                      <div
+                        v-if="(service.rules?.allowTools?.length ?? 0) > 0"
+                        data-testid="mcp-rule-allow"
+                        class="flex min-w-0 flex-wrap items-center gap-1"
+                      >
+                        <span
+                          class="shrink-0 rounded-[4px] border border-border bg-muted px-1.5 py-0.5 tracking-wider text-muted-foreground uppercase"
+                        >
+                          ALLOW
+                        </span>
+                        <span
+                          v-for="pattern in service.rules?.allowTools ?? []"
+                          :key="pattern"
+                          class="min-w-0 break-all text-foreground/80"
+                        >
+                          {{ pattern }}
+                        </span>
+                      </div>
+                      <div
+                        v-if="(service.rules?.denyTools?.length ?? 0) > 0"
+                        data-testid="mcp-rule-deny"
+                        class="flex min-w-0 flex-wrap items-center gap-1"
+                      >
+                        <span
+                          class="shrink-0 rounded-[4px] border border-destructive/30 bg-destructive/10 px-1.5 py-0.5 tracking-wider text-destructive uppercase"
+                        >
+                          DENY
+                        </span>
+                        <span
+                          v-for="pattern in service.rules?.denyTools ?? []"
+                          :key="pattern"
+                          class="min-w-0 break-all text-foreground/80"
+                        >
+                          {{ pattern }}
+                        </span>
+                      </div>
+                      <div
+                        v-if="(service.rules?.autoApproveTools?.length ?? 0) > 0"
+                        data-testid="mcp-rule-auto"
+                        class="flex min-w-0 flex-wrap items-center gap-1"
+                      >
+                        <span
+                          class="shrink-0 rounded-[4px] border border-primary/30 bg-primary/10 px-1.5 py-0.5 tracking-wider text-primary uppercase"
+                        >
+                          AUTO
+                        </span>
+                        <span
+                          v-for="pattern in service.rules?.autoApproveTools ?? []"
+                          :key="pattern"
+                          class="min-w-0 break-all text-foreground/80"
+                        >
+                          {{ pattern }}
+                        </span>
+                      </div>
+                    </div>
                   </div>
                   <span
                     class="shrink-0 font-mono text-[10px] uppercase tracking-wider text-muted-foreground"
@@ -483,6 +636,75 @@ onMounted(() => {
                 Sin herramientas MCP disponibles.
               </p>
             </div>
+          </section>
+
+          <!-- Skills dinámicas -->
+          <section data-testid="status-skills" class="tech-panel min-w-0 p-4">
+            <div class="flex min-w-0 flex-wrap items-center justify-between gap-2">
+              <h2 class="label-caps text-muted-foreground">SKILLS</h2>
+              <Button
+                data-testid="reload-skills-button"
+                variant="outline"
+                size="sm"
+                class="shrink-0 rounded-[4px] shadow-none transition-colors duration-150"
+                :disabled="isReloadingSkills"
+                :aria-busy="isReloadingSkills"
+                @click="reloadSkills"
+              >
+                <RefreshCw class="h-4 w-4" :class="{ 'animate-spin': isReloadingSkills }" />
+                Recargar skills
+              </Button>
+            </div>
+
+            <p
+              v-if="reloadSkillsError"
+              data-testid="reload-skills-error"
+              role="alert"
+              class="mt-2 rounded-[4px] border border-destructive/30 bg-destructive/10 px-3 py-2 text-xs break-words text-destructive"
+            >
+              {{ reloadSkillsError }}
+            </p>
+            <p
+              v-if="skillsError"
+              data-testid="skills-error"
+              role="alert"
+              class="mt-2 text-xs break-words text-destructive"
+            >
+              {{ skillsError }}
+            </p>
+
+            <ul v-if="skills.length > 0" class="mt-3 flex min-w-0 flex-col gap-2">
+              <li
+                v-for="skill in skills"
+                :key="skill.slug"
+                :data-testid="`skill-${skill.slug}`"
+                class="min-w-0 rounded-[4px] border border-border bg-background p-3"
+              >
+                <div class="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+                  <span class="font-mono text-xs break-all text-primary">/{{ skill.command }}</span>
+                  <span class="min-w-0 text-sm font-medium break-words">{{ skill.name }}</span>
+                </div>
+                <p v-if="skill.description" class="mt-1 text-xs break-words text-muted-foreground">
+                  {{ skill.description }}
+                </p>
+                <div v-if="(skill.tags?.length ?? 0) > 0" class="mt-2 flex min-w-0 flex-wrap gap-1">
+                  <span
+                    v-for="tag in skill.tags ?? []"
+                    :key="tag"
+                    class="rounded-[4px] border border-border bg-muted px-1.5 py-0.5 font-mono text-[10px] tracking-wider text-muted-foreground uppercase"
+                  >
+                    {{ tag }}
+                  </span>
+                </div>
+              </li>
+            </ul>
+            <p
+              v-else
+              data-testid="skills-empty"
+              class="mt-3 font-mono text-xs text-muted-foreground"
+            >
+              Sin skills cargadas en SKILLS_DIR.
+            </p>
           </section>
         </div>
       </div>
