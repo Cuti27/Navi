@@ -5,6 +5,10 @@ import {
   loadMcpConfig,
   getMissingRequiredEnv,
   isToolAllowed,
+  matchesGlob,
+  parseToolRule,
+  matchesToolRule,
+  evaluateToolPermission,
   type McpServerConfig,
 } from '../mcp-config.js';
 
@@ -152,6 +156,143 @@ describe('isToolAllowed', () => {
 
     expect(isToolAllowed(config, 'tool_a')).toBe(true);
     expect(isToolAllowed(config, 'tool_b')).toBe(false);
+  });
+
+  it('supports glob patterns in allowTools and denyTools discovery rules', () => {
+    const config: McpServerConfig = {
+      ...base,
+      allowTools: ['radarr_*'],
+      denyTools: ['radarr_delete_*'],
+    };
+
+    expect(isToolAllowed(config, 'radarr_lookup')).toBe(true);
+    expect(isToolAllowed(config, 'radarr_delete_movie')).toBe(false);
+    expect(isToolAllowed(config, 'sonarr_lookup')).toBe(false);
+  });
+
+  it('does not hide tools at discovery time when denyTools has an argument pattern', () => {
+    const config: McpServerConfig = {
+      ...base,
+      denyTools: ['fs_write(/etc/*)'],
+    };
+
+    expect(isToolAllowed(config, 'fs_write')).toBe(true);
+  });
+
+  it('discovers tools allowed by a name-only or argument-pattern allowTools rule', () => {
+    const config: McpServerConfig = {
+      ...base,
+      allowTools: ['fs_write(/tmp/*)'],
+    };
+
+    expect(isToolAllowed(config, 'fs_write')).toBe(true);
+    expect(isToolAllowed(config, 'fs_read')).toBe(false);
+  });
+});
+
+describe('matchesGlob', () => {
+  it('matches literals, ?, * and multiple wildcards', () => {
+    expect(matchesGlob('radarr_lookup', 'radarr_lookup')).toBe(true);
+    expect(matchesGlob('radarr_lookup', 'radarr_add')).toBe(false);
+    expect(matchesGlob('radarr_*', 'radarr_lookup')).toBe(true);
+    expect(matchesGlob('*_lookup', 'radarr_lookup')).toBe(true);
+    expect(matchesGlob('rad?rr_lookup', 'radarr_lookup')).toBe(true);
+    expect(matchesGlob('rad?rr_lookup', 'radrr_lookup')).toBe(false);
+    expect(matchesGlob('*ubuntu*', 'find ubuntu 24.04 iso')).toBe(true);
+    expect(matchesGlob('/etc/*', '/etc/passwd')).toBe(true);
+    expect(matchesGlob('/etc/*', '/tmp/passwd')).toBe(false);
+    expect(matchesGlob('a*b*c', 'a---b---c')).toBe(true);
+    expect(matchesGlob('*', '')).toBe(true);
+    expect(matchesGlob('', '')).toBe(true);
+    expect(matchesGlob('', 'x')).toBe(false);
+  });
+});
+
+describe('parseToolRule', () => {
+  it('parses plain tool names and Tool(argPattern) rules', () => {
+    expect(parseToolRule('radarr_lookup')).toEqual({ toolPattern: 'radarr_lookup' });
+    expect(parseToolRule('  fs_write(/etc/*)  ')).toEqual({
+      toolPattern: 'fs_write',
+      argPattern: '/etc/*',
+    });
+    expect(parseToolRule('radarr_search( *ubuntu* )')).toEqual({
+      toolPattern: 'radarr_search',
+      argPattern: '*ubuntu*',
+    });
+    expect(parseToolRule('weird(pattern')).toEqual({ toolPattern: 'weird(pattern' });
+  });
+});
+
+describe('matchesToolRule', () => {
+  it('matches tool names with globs and argument patterns against strings and objects', () => {
+    expect(matchesToolRule('fs_write', 'fs_write')).toBe(true);
+    expect(matchesToolRule('fs_write', 'fs_read')).toBe(false);
+    expect(matchesToolRule('fs_write(/etc/*)', 'fs_write', '/etc/passwd')).toBe(true);
+    expect(matchesToolRule('fs_write(/etc/*)', 'fs_write', { path: '/etc/passwd' })).toBe(true);
+    expect(matchesToolRule('fs_write(/etc/*)', 'fs_write', { path: '/tmp/ok' })).toBe(false);
+    expect(
+      matchesToolRule('radarr_search(*ubuntu*)', 'radarr_search', { query: 'ubuntu 24.04' }),
+    ).toBe(true);
+    expect(
+      matchesToolRule('radarr_search(*ubuntu*)', 'radarr_search', { query: 'debian 12' }),
+    ).toBe(false);
+    expect(matchesToolRule('fs_write(/etc/*)', 'fs_write')).toBe(false);
+  });
+});
+
+describe('evaluateToolPermission', () => {
+  const base: McpServerConfig = { name: 'perm-test' };
+
+  it('asks for approval by default and auto-approves read-only hints or matching rules', () => {
+    expect(evaluateToolPermission(base, 'tool_a')).toBe('ask-user');
+    expect(evaluateToolPermission(base, 'tool_a', { q: 'x' }, true)).toBe('auto-approved');
+    expect(evaluateToolPermission({ ...base, autoApproveTools: ['tool_*'] }, 'tool_a')).toBe(
+      'auto-approved',
+    );
+    expect(evaluateToolPermission({ ...base, autoApproveTools: ['tool_a'] }, 'tool_b')).toBe(
+      'ask-user',
+    );
+  });
+
+  it('gives denyTools strict precedence over allowTools, readOnlyHint and autoApproveTools', () => {
+    const config: McpServerConfig = {
+      ...base,
+      allowTools: ['fs_*'],
+      denyTools: ['fs_write(/etc/*)'],
+      autoApproveTools: ['fs_write', 'fs_*'],
+    };
+
+    expect(evaluateToolPermission(config, 'fs_write', { path: '/etc/passwd' }, true)).toBe(
+      'denied',
+    );
+    expect(evaluateToolPermission(config, 'fs_write', { path: '/tmp/a' }, true)).toBe(
+      'auto-approved',
+    );
+    expect(evaluateToolPermission(config, 'fs_read', { path: '/etc/passwd' }, true)).toBe(
+      'auto-approved',
+    );
+  });
+
+  it('denies tools outside allowTools and argument patterns that do not match', () => {
+    const config: McpServerConfig = {
+      ...base,
+      allowTools: ['fs_write(/tmp/*)'],
+      autoApproveTools: ['fs_write'],
+    };
+
+    expect(evaluateToolPermission(config, 'fs_read', { path: '/tmp/x' }, true)).toBe('denied');
+    expect(evaluateToolPermission(config, 'fs_write', { path: '/etc/passwd' }, true)).toBe(
+      'denied',
+    );
+    expect(evaluateToolPermission(config, 'fs_write', { path: '/tmp/x' }, false)).toBe(
+      'auto-approved',
+    );
+  });
+
+  it('supports wildcard allow rules without argument patterns', () => {
+    const config: McpServerConfig = { ...base, allowTools: ['radarr_*'] };
+    expect(evaluateToolPermission(config, 'radarr_lookup')).toBe('ask-user');
+    expect(evaluateToolPermission(config, 'sonarr_lookup')).toBe('denied');
   });
 });
 

@@ -322,4 +322,94 @@ describe('McpToolService', () => {
     expect(services[0].status).toBe('error');
     expect(services[0].error).toContain('missing "url"');
   });
+
+  it('exposes permission rules on active services', async () => {
+    mockClient.listTools.mockResolvedValue({
+      tools: [{ name: 'tool1', description: 'Tool', annotations: {} }],
+    });
+    mockClient.tools.mockResolvedValue({ tool1: { description: 'Tool' } });
+
+    const { McpToolService } = await import('../mcp-tool-service.js');
+    const service = new McpToolService([
+      {
+        name: 'rules-server',
+        url: 'http://localhost:9999/mcp',
+        allowTools: ['tool*'],
+        denyTools: ['tool(/etc/*)'],
+        autoApproveTools: ['tool1'],
+      },
+    ]);
+    void service.connect();
+    await flushMicrotasks();
+
+    expect(service.getActiveServices()[0].rules).toEqual({
+      allowTools: ['tool*'],
+      denyTools: ['tool(/etc/*)'],
+      autoApproveTools: ['tool1'],
+    });
+  });
+
+  it('evaluates deny rules with argument patterns over readOnlyHint and autoApproveTools', async () => {
+    mockClient.listTools.mockResolvedValue({
+      tools: [
+        { name: 'fs_write', description: 'Write', annotations: { readOnlyHint: true } },
+        { name: 'fs_read', description: 'Read', annotations: { readOnlyHint: true } },
+      ],
+    });
+    mockClient.tools.mockResolvedValue({
+      fs_write: { description: 'Write' },
+      fs_read: { description: 'Read' },
+    });
+
+    const { McpToolService } = await import('../mcp-tool-service.js');
+    const service = new McpToolService([
+      {
+        name: 'fs-server',
+        url: 'http://localhost:9999/mcp',
+        denyTools: ['fs_write(/etc/*)'],
+        autoApproveTools: ['fs_write'],
+      },
+    ]);
+    void service.connect();
+    await flushMicrotasks();
+
+    expect(service.getActiveServices()[0].tools.toSorted()).toEqual(['fs_read', 'fs_write']);
+    expect(service.isToolCallDenied('fs_write', { path: '/etc/passwd' })).toBe(true);
+    expect(service.isToolReadOnly('fs_write', { path: '/etc/passwd' })).toBe(false);
+    expect(service.isToolCallDenied('fs_write', { path: '/tmp/ok' })).toBe(false);
+    expect(service.isToolReadOnly('fs_write', { path: '/tmp/ok' })).toBe(true);
+    expect(service.isToolCallDenied('fs_read', { path: '/etc/passwd' })).toBe(false);
+    expect(service.isToolReadOnly('fs_read', { path: '/etc/passwd' })).toBe(true);
+  });
+
+  it('enforces argument-pattern allow rules on execution even when the tool is discovered', async () => {
+    mockClient.listTools.mockResolvedValue({
+      tools: [
+        { name: 'fs_write', description: 'Write', annotations: {} },
+        { name: 'fs_read', description: 'Read', annotations: { readOnlyHint: true } },
+      ],
+    });
+    mockClient.tools.mockResolvedValue({
+      fs_write: { description: 'Write' },
+      fs_read: { description: 'Read' },
+    });
+
+    const { McpToolService } = await import('../mcp-tool-service.js');
+    const service = new McpToolService([
+      {
+        name: 'restricted-server',
+        url: 'http://localhost:9999/mcp',
+        allowTools: ['fs_write(/tmp/*)'],
+        autoApproveTools: ['fs_write'],
+      },
+    ]);
+    void service.connect();
+    await flushMicrotasks();
+
+    expect(service.getActiveServices()[0].tools).toEqual(['fs_write']);
+    expect(service.isToolCallDenied('fs_write', { path: '/etc/passwd' })).toBe(true);
+    expect(service.isToolReadOnly('fs_write', { path: '/etc/passwd' })).toBe(false);
+    expect(service.isToolCallDenied('fs_write', { path: '/tmp/file.txt' })).toBe(false);
+    expect(service.isToolReadOnly('fs_write', { path: '/tmp/file.txt' })).toBe(true);
+  });
 });

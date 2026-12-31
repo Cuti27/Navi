@@ -367,4 +367,146 @@ describe('preview server', () => {
     expect(setCookie).toContain('Max-Age=0');
     expect(setCookie).toContain('HttpOnly');
   });
+
+  it('serves the inspect script only with a valid token and unlocked PIN', async () => {
+    const token = tokenFor();
+    const ok = await app.request(`/p/demo-app/${token}/__navi_inspect.js`);
+    expect(ok.status).toBe(200);
+    expect(ok.headers.get('Content-Type')).toBe('text/javascript; charset=utf-8');
+    const body = await ok.text();
+    expect(body).toContain('data-navi-inspect-ui');
+    expect(body).not.toContain('localStorage');
+    expect(ok.headers.get('Cache-Control')).toBe('no-store');
+
+    const bad = await app.request('/p/demo-app/invalid.token/__navi_inspect.js');
+    expect(bad.status).toBe(403);
+
+    await manager.setPin('demo-app', '2468');
+    const locked = await app.request(`/p/demo-app/${token}/__navi_inspect.js`);
+    expect(locked.status).toBe(401);
+    expect(await locked.json()).toEqual({ error: 'PIN required' });
+
+    const cookie = await login('demo-app', '2468');
+    const unlocked = await app.request(`/p/demo-app/${token}/__navi_inspect.js`, {
+      headers: { Cookie: cookie },
+    });
+    expect(unlocked.status).toBe(200);
+    expect(await unlocked.text()).toContain('data-navi-inspect-ui');
+  });
+
+  it('serves HTML byte-for-byte without inspect=1 and injects the script with inspect=1', async () => {
+    await manager.writeFiles('demo-app', [
+      {
+        path: 'index.html',
+        content: '<!doctype html><html><body><h1>Demo</h1></body></html>',
+      },
+      { path: 'page.html', content: '<html><body><p>Sub</p></body></html>' },
+    ]);
+    const token = tokenFor();
+    const inspectApp = createPreviewApp({
+      prototypeManager: manager,
+      tokenService,
+      naviPublicUrl: 'https://navi.example.com/',
+    });
+
+    const plain = await inspectApp.request(`/p/demo-app/${token}/`);
+    expect(plain.status).toBe(200);
+    const plainBody = await plain.text();
+    expect(plainBody).toBe('<!doctype html><html><body><h1>Demo</h1></body></html>');
+    expect(plain.headers.get('Content-Length')).toBe(String(Buffer.byteLength(plainBody, 'utf8')));
+    expect(plainBody).not.toContain('__navi_inspect.js');
+
+    const inspected = await inspectApp.request(`/p/demo-app/${token}/?inspect=1`);
+    expect(inspected.status).toBe(200);
+    const inspectedBody = await inspected.text();
+    const expectedTag =
+      `<script src="/p/demo-app/${token}/__navi_inspect.js" defer ` +
+      `data-slug="demo-app" data-navi-url="https://navi.example.com/"></script>`;
+    expect(inspectedBody).toBe(
+      `<!doctype html><html><body><h1>Demo</h1>${expectedTag}</body></html>`,
+    );
+    expect(inspected.headers.get('Content-Length')).toBe(
+      String(Buffer.byteLength(inspectedBody, 'utf8')),
+    );
+    expect(inspected.headers.get('Content-Security-Policy')).toContain("script-src 'self'");
+    expect(inspected.headers.get('Cache-Control')).toBe('no-store');
+
+    const page = await inspectApp.request(`/p/demo-app/${token}/page.html?inspect=1`);
+    expect(await page.text()).toContain('__navi_inspect.js');
+    const css = await inspectApp.request(`/p/demo-app/${token}/styles.css?inspect=1&x=1`);
+    expect(await css.text()).toBe('body { color: red; }');
+
+    await manager.writeFiles('demo-app', [{ path: 'fragment.html', content: '<h1>Fragment</h1>' }]);
+    const fragment = await inspectApp.request(`/p/demo-app/${token}/fragment.html?inspect=1`);
+    const fragmentBody = await fragment.text();
+    expect(fragmentBody.endsWith('</script>')).toBe(true);
+    expect(fragmentBody).toContain('__navi_inspect.js');
+  });
+
+  it('rejects non-http naviPublicUrl and omits it from the injected tag', async () => {
+    const token = tokenFor();
+    const unsafeApp = createPreviewApp({
+      prototypeManager: manager,
+      tokenService,
+      naviPublicUrl: 'javascript:alert(1)',
+    });
+    const res = await unsafeApp.request(`/p/demo-app/${token}/?inspect=1`);
+    const html = await res.text();
+    expect(html).toContain('data-navi-url=""');
+    expect(html).not.toContain('javascript:');
+  });
+
+  it('preserves only inspect=1 on root redirects and PIN auth redirects', async () => {
+    const token = tokenFor();
+
+    const rootPlain = await app.request(`/p/demo-app/${token}?foo=bar`);
+    expect(rootPlain.status).toBe(302);
+    expect(rootPlain.headers.get('Location')).toBe(`/p/demo-app/${token}/`);
+
+    const rootInspect = await app.request(`/p/demo-app/${token}?inspect=1&next=evil`);
+    expect(rootInspect.status).toBe(302);
+    expect(rootInspect.headers.get('Location')).toBe(`/p/demo-app/${token}/?inspect=1`);
+
+    const otherFlag = await app.request(`/p/demo-app/${token}?inspect=0`);
+    expect(otherFlag.headers.get('Location')).toBe(`/p/demo-app/${token}/`);
+
+    await manager.setPin('demo-app', '2468');
+
+    const pinPage = await app.request(`/p/demo-app/${token}/?inspect=1&evil=1`);
+    expect(pinPage.status).toBe(401);
+    const pinHtml = await pinPage.text();
+    expect(pinHtml).toContain('<input type="hidden" name="inspect" value="1">');
+
+    const authPlain = await app.request(`/p/demo-app/${token}/__auth`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: 'pin=2468&next=https://evil.example',
+    });
+    expect(authPlain.status).toBe(303);
+    expect(authPlain.headers.get('Location')).toBe(`/p/demo-app/${token}/`);
+
+    const authInspect = await app.request(`/p/demo-app/${token}/__auth`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: 'pin=2468&inspect=1&next=https://evil.example',
+    });
+    expect(authInspect.status).toBe(303);
+    expect(authInspect.headers.get('Location')).toBe(`/p/demo-app/${token}/?inspect=1`);
+
+    const authInspectQuery = await app.request(`/p/demo-app/${token}/__auth?inspect=1&x=1`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: 'pin=2468',
+    });
+    expect(authInspectQuery.status).toBe(303);
+    expect(authInspectQuery.headers.get('Location')).toBe(`/p/demo-app/${token}/?inspect=1`);
+
+    const wrongPin = await app.request(`/p/demo-app/${token}/__auth`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: 'pin=0000&inspect=1',
+    });
+    expect(wrongPin.status).toBe(401);
+    expect(await wrongPin.text()).toContain('name="inspect" value="1"');
+  });
 });
