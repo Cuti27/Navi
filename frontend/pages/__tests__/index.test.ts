@@ -199,6 +199,60 @@ describe('index page', () => {
     expect(receivedSignal?.aborted).toBe(true);
   });
 
+  it('renders the desktop Navi deck with quick actions, labels and session counter', async () => {
+    mockApi.getSessions.mockResolvedValue([
+      buildSession(),
+      buildSession({ id: 's2', title: 'Segunda conversación' }),
+    ]);
+    mockApi.getForYou.mockResolvedValue(buildForYou(3));
+
+    const { default: IndexPage } = await import('../../pages/index.vue');
+    const wrapper = await mountSuspended(IndexPage);
+    await flushPromises();
+
+    expect(wrapper.text()).toContain('NAVI // COMMAND');
+    expect(wrapper.text()).toContain('WORKSPACE // SESSIONS');
+    expect(wrapper.text()).toContain('2 sesiones');
+
+    const deck = wrapper.find('[data-testid="home-navi-deck"]');
+    expect(deck.exists()).toBe(true);
+
+    const newSession = wrapper.find('[data-testid="desktop-new-session"]');
+    expect(newSession.exists()).toBe(true);
+    await newSession.trigger('click');
+    await flushPromises();
+    expect(mockApi.createSession).toHaveBeenCalledTimes(1);
+
+    const searchButton = wrapper.find('[data-testid="desktop-search-button"]');
+    expect(searchButton.exists()).toBe(true);
+    expect(searchButton.text()).toContain('Buscar');
+    expect(searchButton.text()).toContain('⌘K');
+    await searchButton.trigger('click');
+    await nextTick();
+    expect(wrapper.find('[data-testid="global-search-modal"]').exists()).toBe(true);
+
+    const forYouLink = wrapper.find('[data-testid="desktop-for-you-link"]');
+    expect(forYouLink.attributes('href')).toBe('/for-you');
+    expect(forYouLink.text()).toContain('Para ti');
+    expect(forYouLink.text()).toContain('3');
+
+    const schedulesLink = wrapper.find('[data-testid="desktop-schedules-link"]');
+    expect(schedulesLink.attributes('href')).toBe('/schedules');
+    expect(schedulesLink.text()).toContain('Programadas');
+
+    const prototypesLink = wrapper.find('[data-testid="desktop-prototypes-link"]');
+    expect(prototypesLink.attributes('href')).toBe('/prototypes');
+    expect(prototypesLink.text()).toContain('Prototipos');
+
+    const statusLink = wrapper.find('[data-testid="desktop-status-link"]');
+    expect(statusLink.attributes('href')).toBe('/status');
+    expect(statusLink.attributes('aria-label')).toBe('Estado');
+    expect(statusLink.text()).toContain('Estado');
+    expect(statusLink.text()).toContain('TELEMETRY');
+
+    wrapper.unmount();
+  });
+
   it('renders search, for-you with badge and schedules links in the header', async () => {
     mockApi.getForYou.mockResolvedValue(buildForYou(4));
 
